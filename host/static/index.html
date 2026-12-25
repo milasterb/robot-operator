@@ -224,6 +224,22 @@ select.mini option { background: var(--panel); color: var(--text); }
   font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: .08em; }
 #simbox #simstate { font: 400 11px var(--mono); color: var(--dim); text-transform: none; letter-spacing: 0; }
 #simbox .simrow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+#modebox { border-top: 1px solid var(--line); background: var(--panel); padding: 10px 16px 12px; }
+#modebox .simhead { display: flex; gap: 10px; align-items: baseline; margin-bottom: 7px;
+  font: 500 11px var(--sans); color: var(--dim); text-transform: uppercase; letter-spacing: .06em; }
+#modebox #modestate { font: 400 11px var(--mono); color: var(--dim); text-transform: none; letter-spacing: 0; }
+#modebox #modestate.bad { color: #f08a80; }
+#modebox .simrow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+#drive { display: flex; gap: 14px; align-items: center; margin-top: 9px; }
+#drive .pad { display: grid; grid-template-columns: repeat(3, 38px); gap: 5px; }
+#drive .pad button { height: 34px; border-radius: 7px; border: 1px solid var(--line);
+  background: var(--panel2, #20242a); color: var(--ink, #e6e9ed); font-size: 15px; cursor: pointer;
+  touch-action: none; user-select: none; }
+#drive .pad button.on { background: #2b5d3c; border-color: #5fb87a; }
+#drive .pad button.blocked { background: #5d2b2b; border-color: #e2483d; }
+#drivehint { font: 400 12px var(--sans); color: var(--dim); max-width: 340px; line-height: 1.4; }
+#posebar { display: flex; gap: 10px; align-items: center; margin-top: 9px;
+  font: 400 12px var(--sans); color: var(--ink, #e6e9ed); line-height: 1.4; }
 
 /* ---------- the verdict card: the loudest thing on screen ---------- */
 
@@ -388,6 +404,29 @@ select.mini option { background: var(--panel); color: var(--text); }
         <button class="mini" data-sim="reset" data-i18n="sim_reset">Reset</button>
       </div>
     </div>
+    <div id="modebox" class="hidden">
+      <div class="simhead"><span data-i18n="robot_mode">Robot</span><span id="modestate"></span></div>
+      <div class="simrow">
+        <button class="mini" id="m-map" data-i18n="m_map">Map a new room</button>
+        <button class="mini" id="m-save" data-i18n="m_save">Save the map…</button>
+        <button class="mini" id="m-nav" data-i18n="m_nav">Navigate on this map</button>
+        <button class="mini" id="m-pose" data-i18n="m_pose">Where is the robot?</button>
+        <button class="mini" id="m-idle" data-i18n="m_idle">Stop mapping</button>
+        <button class="mini hidden" id="m-retry" data-i18n="m_retry">Try again</button>
+      </div>
+      <div id="drive" class="hidden">
+        <div class="pad">
+          <button data-d="q" title="Q">&#x27F2;</button><button data-d="w" title="W">&#x25B2;</button><button data-d="e" title="E">&#x27F3;</button>
+          <button data-d="a" title="A">&#x25C0;</button><button data-d="s" title="S">&#x25BC;</button><button data-d="d" title="D">&#x25B6;</button>
+        </div>
+        <div id="drivehint" data-i18n="drive_hint">Hold to drive: W A S D, Q E to turn. Drive slowly, and come back to where you started so the map closes.</div>
+      </div>
+      <div id="posebar" class="hidden">
+        <span id="posetext" data-i18n="pose_text">Put the robot on the arrow, facing the way it points. Or click where it stands and drag the way it faces.</span>
+        <button class="mini" id="pose-ok" data-i18n="pose_ok">The robot is standing here</button>
+        <button class="mini" id="pose-no" data-i18n="pose_later">Later</button>
+      </div>
+    </div>
     <div id="card">
       <div id="cv"></div>
       <div id="cw"></div>
@@ -471,6 +510,16 @@ const I18N = {
     switch_failed: "Could not switch.", pick_both: "Select both files map_saver wrote: the .yaml and the .pgm.",
     load_failed: "The map could not be loaded.",
     you: "You", you_robot: "You (at the robot)", robot: "Robot", host_error: "host error: ",
+    robot_mode: "Robot", m_map: "Map a new room", m_save: "Save the map…", m_nav: "Navigate on this map",
+    m_pose: "Where is the robot?", m_idle: "Stop mapping", m_retry: "Try again",
+    mode_idle: "ready", mode_mapping: "mapping: drive it round the room", mode_navigation: "navigating",
+    mode_unknown: "robot not answering", mapping_new: "new map (mapping)",
+    starting: "starting {0}", failed: "failed: {0}",
+    drive_hint: "Hold to drive: W A S D, Q E to turn. Drive slowly, and come back to where you started so the map closes.",
+    drive_blocked: "Something is in the way: the robot will not drive that way.",
+    map_name: "Name of the new map (for example: classroom 12):", map_saved: "Map “{0}” saved. Now show where the robot is standing.",
+    pose_text: "Put the robot on the arrow, facing the way it points. Or click where it stands and drag the way it faces.",
+    pose_ok: "The robot is standing here", pose_later: "Later",
     cleared: "Cleared to go", cleared_half: "Cleared, at half speed",
     say_yes: "Yes, go ahead.", say_no: "No, cancel that.", say_stop: "Stop.",
   },
@@ -524,6 +573,16 @@ const I18N = {
     switch_failed: "Přepnutí se nepovedlo.", pick_both: "Vyber oba soubory z map_saver: .yaml i .pgm.",
     load_failed: "Mapu se nepodařilo nahrát.",
     you: "Ty", you_robot: "Ty (u robota)", robot: "Robot", host_error: "chyba hostitele: ",
+    robot_mode: "Robot", m_map: "Zmapovat místnost", m_save: "Uložit mapu…", m_nav: "Navigovat na této mapě",
+    m_pose: "Kde robot stojí?", m_idle: "Ukončit mapování", m_retry: "Zkusit znovu",
+    mode_idle: "připraven", mode_mapping: "mapuje: projeď s ním místnost", mode_navigation: "naviguje",
+    mode_unknown: "robot neodpovídá", mapping_new: "nová mapa (mapuje se)",
+    starting: "spouštím {0}", failed: "selhalo: {0}",
+    drive_hint: "Drž a jeď: W A S D, otáčení Q E. Jeď pomalu a vrať se na místo, kde jsi začal, ať se mapa uzavře.",
+    drive_blocked: "Něco stojí v cestě: tím směrem robot nepojede.",
+    map_name: "Název nové mapy (třeba: učebna 12):", map_saved: "Mapa „{0}“ je uložená. Teď ukaž, kde robot stojí.",
+    pose_text: "Postav robota na šipku, čelem tam, kam ukazuje. Nebo klikni, kde stojí, a táhni směrem, kam se dívá.",
+    pose_ok: "Robot stojí tady", pose_later: "Později",
     cleared: "Povoleno", cleared_half: "Povoleno, poloviční rychlostí",
     say_yes: "Ano, jeď.", say_no: "Ne, zruš to.", say_stop: "Stop.",
   },
@@ -737,11 +796,15 @@ function fit() {
   // Fit. Only the picture moves: places, zones and the robot keep their
   // coordinates in metres, which is all the robot and the gate ever see.
   if (!scene || manualView) return;
-  const pts = [...scene.places, scene.robot];
-  (scene.zones || []).forEach(z => pts.push(...z.polygon));
+  const pts = mappingNow() ? [scene.robot] : [...scene.places, scene.robot];
+  if (!mappingNow()) (scene.zones || []).forEach(z => pts.push(...z.polygon));
+  if (mappingNow() && liveGrid && liveGrid.extent) {
+    const e = liveGrid.extent;
+    pts.push({ x: e.x0, y: e.y0 }, { x: e.x1, y: e.y1 });
+  }
   // Keep the whole surveyed area in frame. Without this the view fits the
   // places alone and crops the room they stand in, which reads as a bug.
-  const e = MAP && MAP.extent;
+  const e = !mappingNow() && MAP && MAP.extent;
   if (e) pts.push({ x: e.x0, y: e.y0 }, { x: e.x1, y: e.y1 });
   const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
   const pad = 1.0;
@@ -775,8 +838,16 @@ function draw() {
   cx.clearRect(0, 0, w, h);
   if (!scene) return;
 
-  // the surveyed map, underneath everything else
-  if (MAP && mapReady) {
+  // the surveyed map, underneath everything else; while mapping, the one
+  // being built
+  if (mappingNow() && liveGrid) {
+    const g = liveGrid;
+    const [left, top] = px({ x: g.origin[0], y: g.origin[1] + g.height * g.resolution });
+    const [right, bottom] = px({ x: g.origin[0] + g.width * g.resolution, y: g.origin[1] });
+    cx.imageSmoothingEnabled = false;
+    cx.drawImage(g.canvas, left, top, right - left, bottom - top);
+    cx.imageSmoothingEnabled = true;
+  } else if (MAP && mapReady) {
     const [left, top] = px({ x: MAP.origin[0], y: MAP.y1 });
     const [right, bottom] = px({ x: MAP.x1, y: MAP.origin[1] });
     // Each cell is 5 cm and the view magnifies them well past 1:1.
@@ -892,6 +963,7 @@ function draw() {
   cx.strokeStyle = cx.fillStyle; cx.lineWidth = 3; cx.stroke();
 
   if (measuring && MEAS) drawMeasureOverlay();
+  if (posing) drawPose();
 }
 
 
@@ -906,8 +978,10 @@ let dragging = null;            // { kind: "place", i } or { kind: "corner", z, 
 
 const HIT = 10;                 // pixels: how close a click must be to grab something
 
-function shownPlaces() { return editing ? draft.places : (scene ? scene.places : []); }
-function shownZones()  { return editing ? draft.zones  : (scene ? scene.zones || [] : []); }
+// While mapping, the old map's places and fences are in another map's
+// coordinates: showing them over the new one would only mislead.
+function shownPlaces() { return mappingNow() ? [] : editing ? draft.places : (scene ? scene.places : []); }
+function shownZones()  { return mappingNow() ? [] : editing ? draft.zones  : (scene ? scene.zones || [] : []); }
 
 const world = (mx, my) => ({ x: (mx - T.ox) / T.s, y: (T.oy - my) / T.s });
 const near = (p, mx, my) => { const [a, b] = px(p); return Math.hypot(a - mx, b - my) <= HIT; };
@@ -1248,7 +1322,9 @@ async function refresh() {
       : scene.robot.moving ? L("driving") : L("stopped");
 
     showSim(scene.sim);
+    showMode(scene.mode);
     showAlert(scene.alert);
+    if (mappingNow()) await loadLiveMap();
 
     fit();
     draw();
@@ -1260,8 +1336,222 @@ addEventListener("resize", () => { fit(); draw(); });
 // Often while the robot is driving, so it is seen to move; calmly otherwise.
 (async function tick() {
   await refresh();
-  setTimeout(tick, scene && scene.robot && scene.robot.moving ? 250 : 1200);
+  setTimeout(tick, (scene && scene.robot && scene.robot.moving) || mappingNow() ? 250 : 1200);
 })();
+
+/* ---------- modes: mapping a new room, driving by hand, the start pose ----------
+   The robot's programs are started and watched on the robot itself
+   (onboard/supervisor.py). This only asks for a mode and shows how it went.
+   Hand driving is the one place a person moves the robot without the gate:
+   it works only while mapping, only while a key or button is held, and the
+   robot refuses to drive towards anything close (the same rule in the
+   simulation and on the robot). */
+let MODE = null;
+let liveGrid = null, liveAt = 0;
+const mappingNow = () => !!(MODE && MODE.mode === "mapping");
+
+async function postJSON(url, body) {
+  const res = await fetch(url, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}),
+  }).catch(() => null);
+  if (!res) return { error: L("no_answer") };
+  return res.json().catch(() => ({}));
+}
+
+function showMode(m) {
+  const was = MODE && MODE.mode;
+  MODE = m || null;
+  const box = $("modebox");
+  if (!m || m.unsupported) { box.classList.add("hidden"); return; }
+  box.classList.remove("hidden");
+  const progs = m.programs || [];
+  const failed = progs.filter(p => p.state === "failed");
+  const busy = progs.filter(p => p.state === "starting" || p.state === "restarting");
+  let text = L("mode_" + m.mode) || m.mode;
+  if (busy.length) text += " · " + L("starting",
+    busy.map(p => p.name + (p.restarts ? " (" + p.restarts + "×)" : "")).join(", "));
+  if (failed.length) text += " · " + L("failed", failed.map(p => p.name).join(", "));
+  if (m.problem) text += " · " + m.problem;
+  $("modestate").textContent = text;
+  $("modestate").className = failed.length || m.problem ? "bad" : "";
+  $("m-retry").classList.toggle("hidden", !failed.length);
+  const mapping = m.mode === "mapping";
+  $("m-map").classList.toggle("hidden", mapping);
+  $("m-save").classList.toggle("hidden", !mapping);
+  $("m-idle").classList.toggle("hidden", !mapping);
+  $("m-nav").classList.toggle("hidden", mapping || m.mode === "navigation");
+  $("m-pose").classList.toggle("hidden", m.mode !== "navigation");
+  $("drive").classList.toggle("hidden", !mapping);
+  if (mapping) $("simbox").classList.add("hidden");   // room for the controls
+  if (mapping !== (was === "mapping")) { manualView = false; $("fitview").classList.add("hidden"); }
+  $("sitename").textContent = mapping ? L("mapping_new") : (siteData ? siteData.name : "");
+  if (!mapping) { liveGrid = null; stopDriving(); }
+}
+
+async function setMode(mode) {
+  const out = await postJSON("/api/operator/mode", { mode });
+  if (out.error) logline("STOP", out.error);
+  stopPosing();
+  refresh();
+}
+$("m-map").onclick = () => setMode("mapping");
+$("m-idle").onclick = () => setMode("idle");
+$("m-nav").onclick = () => setMode("navigation");
+$("m-retry").onclick = async () => { await postJSON("/api/operator/retry"); refresh(); };
+$("m-save").onclick = async () => {
+  const name = (prompt(L("map_name"), "") || "").trim();
+  if (!name) return;
+  stopDriving();
+  const out = await postJSON("/api/operator/save-map", { name });
+  if (out.error) { logline("STOP", out.error); bubble(L("robot"), out.error); return; }
+  logline("ALLOW", L("map_saved", name));
+  bubble(L("robot"), L("map_saved", name));
+  await refresh();
+  startPosing();
+};
+
+// The map being built: one byte per cell, 0 floor, 1 unknown, 2 wall,
+// drawn in the same ink as a saved map so the two look alike.
+async function loadLiveMap() {
+  if (Date.now() - liveAt < 900) return;
+  liveAt = Date.now();
+  const res = await fetch("/api/operator/live-map").catch(() => null);
+  if (!res || res.status !== 200) return;
+  const g = await res.json().catch(() => null);
+  if (!g || !g.cells) return;
+  const raw = atob(g.cells);
+  const c = document.createElement("canvas");
+  c.width = g.width; c.height = g.height;
+  const ctx = c.getContext("2d"), img = ctx.createImageData(g.width, g.height);
+  const alpha = [28, 0, 235];
+  let r0 = g.height, r1 = -1, c0 = g.width, c1 = -1;
+  for (let i = 0; i < raw.length; i++) {
+    const v = raw.charCodeAt(i);
+    img.data[i * 4] = 210; img.data[i * 4 + 1] = 216; img.data[i * 4 + 2] = 224;
+    img.data[i * 4 + 3] = alpha[v] ?? 0;
+    if (v !== 1) {
+      const row = Math.floor(i / g.width), col = i % g.width;
+      if (row < r0) r0 = row; if (row > r1) r1 = row;
+      if (col < c0) c0 = col; if (col > c1) c1 = col;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  g.canvas = c;
+  g.extent = r1 < 0 ? null : {
+    x0: g.origin[0] + c0 * g.resolution, x1: g.origin[0] + (c1 + 1) * g.resolution,
+    y0: g.origin[1] + (g.height - 1 - r1) * g.resolution, y1: g.origin[1] + (g.height - r0) * g.resolution,
+  };
+  liveGrid = g;
+}
+
+// Hand driving. Held keys and buttons make one velocity, sent ten times a
+// second. Let go and the sending stops; the robot stops itself 0.3 s later
+// even if the "stop" never arrives.
+const DRIVE = { w: [1, 0, 0], s: [-1, 0, 0], a: [0, 1, 0], d: [0, -1, 0], q: [0, 0, 1], e: [0, 0, -1] };
+const held = new Set();
+let driveTimer = null;
+function driving() {
+  let vx = 0, vy = 0, wz = 0;
+  held.forEach(k => { vx += DRIVE[k][0]; vy += DRIVE[k][1]; wz += DRIVE[k][2]; });
+  return { vx: vx * 0.15, vy: vy * 0.15, wz: wz * 0.8 };
+}
+async function sendDrive() {
+  if (!held.size || !mappingNow()) return;
+  const out = await postJSON("/api/operator/teleop", driving());
+  if (!held.size) return;                   // let go while the answer was on its way
+  const blocked = !!out.blocked;
+  document.querySelectorAll("#drive .pad button").forEach(b =>
+    b.classList.toggle("blocked", blocked && held.has(b.dataset.d)));
+  $("drivehint").textContent = blocked ? L("drive_blocked") : L("drive_hint");
+}
+function press(k) {
+  if (!mappingNow() || !DRIVE[k]) return;
+  held.add(k);
+  document.querySelector(`#drive .pad button[data-d="${k}"]`)?.classList.add("on");
+  if (!driveTimer) { sendDrive(); driveTimer = setInterval(sendDrive, 100); }
+}
+function release(k) {
+  held.delete(k);
+  const b = document.querySelector(`#drive .pad button[data-d="${k}"]`);
+  b?.classList.remove("on", "blocked");
+  if (!held.size) stopDriving();
+}
+function stopDriving() {
+  held.clear();
+  clearInterval(driveTimer); driveTimer = null;
+  document.querySelectorAll("#drive .pad button").forEach(b => b.classList.remove("on", "blocked"));
+  if ($("drivehint")) $("drivehint").textContent = L("drive_hint");
+}
+document.querySelectorAll("#drive .pad button").forEach(b => {
+  b.addEventListener("pointerdown", e => { e.preventDefault(); b.setPointerCapture(e.pointerId); press(b.dataset.d); });
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach(t =>
+    b.addEventListener(t, () => release(b.dataset.d)));
+});
+addEventListener("keydown", e => {
+  if (!mappingNow() || e.repeat || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  const k = e.key.toLowerCase();
+  if (DRIVE[k]) { e.preventDefault(); press(k); }
+});
+addEventListener("keyup", e => release(e.key.toLowerCase()));
+addEventListener("blur", stopDriving);                    // the window lost focus: stop
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopDriving(); });
+
+// Where the robot stands, for AMCL. The arrow starts where mapping began,
+// which is (0, 0, 0) on a map the real robot made: one click if the robot
+// is back there. Otherwise click where it is and drag the way it faces.
+let posing = false, pose = null, poseDrag = null;
+function startPosing() {
+  const s = (MODE && MODE.start) || { x: 0, y: 0, yaw: 0 };
+  pose = { x: s.x, y: s.y, yaw: s.yaw };
+  posing = true;
+  $("posebar").classList.remove("hidden");
+  draw();
+}
+function stopPosing() {
+  posing = false; pose = null; poseDrag = null;
+  $("posebar").classList.add("hidden");
+  draw();
+}
+function drawPose() {
+  if (!pose) return;
+  const [a, b] = px(pose), len = Math.max(28, 0.35 * T.s);
+  const ex = a + Math.cos(-pose.yaw) * len, ey = b + Math.sin(-pose.yaw) * len;
+  cx.strokeStyle = "#4aa3ff"; cx.fillStyle = "#4aa3ff"; cx.lineWidth = 3;
+  cx.beginPath(); cx.arc(a, b, Math.max(9, ROBOT_R * T.s), 0, 7); cx.stroke();
+  cx.beginPath(); cx.moveTo(a, b); cx.lineTo(ex, ey); cx.stroke();
+  const h = Math.atan2(ey - b, ex - a);
+  cx.beginPath(); cx.moveTo(ex, ey);
+  cx.lineTo(ex - 11 * Math.cos(h - 0.45), ey - 11 * Math.sin(h - 0.45));
+  cx.lineTo(ex - 11 * Math.cos(h + 0.45), ey - 11 * Math.sin(h + 0.45));
+  cx.closePath(); cx.fill();
+}
+cv.addEventListener("mousedown", e => {
+  if (!posing) return;
+  e.stopImmediatePropagation();
+  const r = cv.getBoundingClientRect();
+  const p = world(e.clientX - r.left, e.clientY - r.top);
+  pose = { x: p.x, y: p.y, yaw: pose ? pose.yaw : 0 };
+  poseDrag = true;
+  draw();
+}, true);
+addEventListener("mousemove", e => {
+  if (!posing || !poseDrag) return;
+  const r = cv.getBoundingClientRect();
+  const p = world(e.clientX - r.left, e.clientY - r.top);
+  if (Math.hypot(p.x - pose.x, p.y - pose.y) > 0.05) pose.yaw = Math.atan2(p.y - pose.y, p.x - pose.x);
+  draw();
+});
+addEventListener("mouseup", () => { poseDrag = null; });
+$("pose-ok").onclick = async () => {
+  if (!pose) return;
+  const out = await postJSON("/api/operator/initial-pose", pose);
+  if (out.error) logline("STOP", out.error);
+  else { logline("ALLOW", out.text); bubble(L("robot"), out.text); }
+  stopPosing();
+  refresh();
+};
+$("pose-no").onclick = stopPosing;
+$("m-pose").onclick = () => startPosing();
 
 /* ---------- the simulated robot's faults ---------- */
 let simPlacing = false;

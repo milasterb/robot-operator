@@ -1,0 +1,52 @@
+{
+  "_comment": [
+    "What onboard/supervisor.py may run inside the rosmaster container. Only these",
+    "commands, nothing from the network. They are the ones from tahak.txt.",
+    "shell: how each command is run. 'bash -i -c' reads the container's ~/.bashrc,",
+    "which sources ROS and the Yahboom workspace, the same as typing in docker exec.",
+    "base: started with the supervisor and kept up. restart_on: start-up complaints",
+    "that mean 'restart me' (only within complaint_window seconds of a start).",
+    "If laser_bringup already starts the chassis driver, drop the bringup entry:",
+    "two drivers on one serial port fight each other.",
+    "scan_offset_deg: if the lidar's zero points backwards, set 180.",
+    "robot_radius: half the X3's width, metres, for the hand-driving guard."
+  ],
+  "shell": ["bash", "-i", "-c"],
+  "maps_dir": "/root/maps",
+  "max_restarts": 5,
+  "backoff": 2.0,
+  "stagger": 3.0,
+  "scan_offset_deg": 0,
+  "robot_radius": 0.12,
+  "base": [
+    {
+      "name": "bringup",
+      "cmd": "ros2 launch yahboomcar_bringup yahboomcar_bringup_X3_launch.py",
+      "restart_on": ["free fall"],
+      "complaint_window": 20
+    },
+    {
+      "name": "lidar",
+      "cmd": "ros2 launch yahboomcar_nav laser_bringup_launch.py",
+      "restart_on": ["free fall"],
+      "complaint_window": 20
+    },
+    {
+      "name": "rosbridge",
+      "cmd": "ros2 launch rosbridge_server rosbridge_websocket_launch.xml"
+    },
+    {
+      "name": "plan_relay",
+      "cmd": "python3 /root/robot-operator/onboard/plan_relay.py"
+    }
+  ],
+  "modes": {
+    "idle": [],
+    "mapping": [
+      {"name": "gmapping", "cmd": "ros2 launch yahboomcar_nav map_gmapping_launch.py"}
+    ],
+    "navigation": [
+      {"name": "nav2", "cmd": "ros2 launch yahboomcar_nav navigation_dwa_launch.py map:={map}"}
+    ]
+  }
+}

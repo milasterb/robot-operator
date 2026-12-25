@@ -433,6 +433,45 @@ MESSAGES: dict[str, dict[str, str]] = {
         "en": "Say which site to switch to.",
         "cs": "Řekni, na kterou lokaci přepnout.",
     },
+    # ---- mapping a room from the panel ----
+    "tool.not_navigating": {
+        "en": "I cannot drive to places right now: the robot is not navigating "
+              "(it may be mapping). Switch it to navigation in the panel first.",
+        "cs": "Teď nemůžu jezdit na místa: robot nenaviguje (možná mapuje). "
+              "Nejdřív ho v panelu přepni do navigace.",
+    },
+    "op.no_modes": {
+        "en": "This robot cannot switch modes from the panel.",
+        "cs": "Tenhle robot neumí přepínat režimy z panelu.",
+    },
+    "op.which_mode": {
+        "en": "Mode must be idle, mapping or navigation.",
+        "cs": "Režim musí být idle, mapping nebo navigation.",
+    },
+    "op.teleop_bad": {
+        "en": "Send vx, vy and wz as numbers.",
+        "cs": "Pošli vx, vy a wz jako čísla.",
+    },
+    "op.teleop_mapping_only": {
+        "en": "The robot can be driven by hand only while mapping.",
+        "cs": "Ručně řídit robota jde jen při mapování.",
+    },
+    "op.which_name": {
+        "en": "Give the new map a name.",
+        "cs": "Pojmenuj novou mapu.",
+    },
+    "op.save_failed": {
+        "en": "The map could not be saved: {why}",
+        "cs": "Mapu se nepodařilo uložit: {why}",
+    },
+    "op.pose_bad": {
+        "en": "Send x, y and yaw as numbers.",
+        "cs": "Pošli x, y a yaw jako čísla.",
+    },
+    "op.pose_set": {
+        "en": "Starting position set. If it was right, I will know where I am in a moment.",
+        "cs": "Výchozí poloha je nastavená. Pokud seděla, za chvíli budu vědět, kde jsem.",
+    },
     # ---- the robot's own microphone (host/voice.py, host/turns.py) ----
     "voice.not_understood": {
         "en": "Sorry, I did not catch that.",

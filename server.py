@@ -4,8 +4,10 @@ import base64
 import binascii
 import dataclasses
 import json
+import asyncio
 import math
 import os
+import socket
 import threading
 import time
 import unicodedata
@@ -23,6 +25,7 @@ from layout import (
     Site, SiteError, compare_with_robot, create_site, list_sites, load_site, log_change,
     parse_site, save_site, site_folder,
 )
+from layout.site import folder_name
 from robot.adapter import FakeRobot
 from robot.lights import Level as LightLevel
 from robot.tokens import TokenError, TokenStore
@@ -40,10 +43,29 @@ SIM = os.environ.get("SIM", "1").strip().lower() not in ("0", "off", "no", "fake
 # and so is the margin the simulated robot keeps from walls.
 ROBOT_WIDTH = float(os.environ.get("ROBOT_WIDTH", "0.20"))
 
+def _wait_for(host: str, port: int, seconds: float) -> None:
+    """The robot's supervisor starts rosbridge a little after the robot is
+    switched on. Wait for it rather than fail at the first try."""
+    deadline = time.monotonic() + seconds
+    told = False
+    while True:
+        try:
+            with socket.create_connection((host, port), timeout=2.0):
+                return
+        except OSError:
+            if time.monotonic() > deadline:
+                raise
+            if not told:
+                print(f"Waiting for rosbridge at {host}:{port} ...", flush=True)
+                told = True
+            time.sleep(2.0)
+
+
 if ROBOT_HOST:
     from robot.ros_adapter import RosRobot
 
     robot = RosRobot(ROBOT_HOST)
+    _wait_for(ROBOT_HOST, 9090, float(os.environ.get("ROBOT_WAIT", "180")))
     robot.connect()
 elif SIM:
     from robot.sim import SimRobot
@@ -215,6 +237,8 @@ def propose_move(place: str) -> str:
     Read the answer out loud, including any warning, but never the token.
     Only the person can confirm the trip, in the panel; you cannot.
     """
+    if _mode() != "navigation":
+        return t("tool.not_navigating")
     try:
         name, goal = _resolve(place)
     except ValueError as e:
@@ -434,7 +458,20 @@ def get_scene() -> str:
     }
     if SIMULATED:
         scene["sim"] = robot.status()
+    scene["mode"] = mode_status()
     return json.dumps(scene)
+
+
+# ---- modes: mapping and navigation ---------------------------------------
+
+def mode_status() -> dict:
+    if hasattr(robot, "mode_status"):
+        return robot.mode_status()
+    return {"mode": "navigation", "unsupported": True, "programs": []}
+
+
+def _mode() -> str:
+    return mode_status().get("mode", "navigation")
 
 
 # ---- operator routes ------------------------------------------------------
@@ -577,6 +614,132 @@ async def operator_cancel(request: Request) -> JSONResponse:
 async def operator_stop(request: Request) -> JSONResponse:
     """The panel's Stop button: straight to the robot, not through the model."""
     return JSONResponse({"text": stop(), "level": "STOP"})
+
+
+# ---- mapping a new room, from the panel ------------------------------------
+# None of this is an MCP tool. Hand driving while mapping is the one place a
+# person moves the robot without the gate, so it lives only here, behind the
+# operator routes, with the robot-side guard (onboard/supervisor.py).
+
+def _can_map() -> bool:
+    return hasattr(robot, "set_mode")
+
+
+@mcp.custom_route("/operator/mode", methods=["GET"])
+async def operator_mode(request: Request) -> JSONResponse:
+    return JSONResponse(await asyncio.to_thread(mode_status))
+
+
+@mcp.custom_route("/operator/mode", methods=["POST"])
+async def operator_set_mode(request: Request) -> JSONResponse:
+    """Idle, mapping or navigation (on the current site's map)."""
+    if not _can_map():
+        return _error(t("op.no_modes"), status=403)
+    try:
+        mode = str((await request.json())["mode"])
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return _error(t("op.which_mode"))
+    if mode not in ("idle", "mapping", "navigation"):
+        return _error(t("op.which_mode"))
+    # Whatever was planned or under way belongs to the old mode.
+    robot.halt()
+    watch.end()
+    tokens.discard_all()
+    robot.set_light(LightLevel.IDLE)
+    try:
+        await asyncio.to_thread(robot.set_mode, mode, sites.folder.name)
+    except (ValueError, RuntimeError) as e:
+        return _error(str(e))
+    return JSONResponse(await asyncio.to_thread(mode_status))
+
+
+@mcp.custom_route("/operator/teleop", methods=["POST"])
+async def operator_teleop(request: Request) -> JSONResponse:
+    """One hand-driving command, good for 0.3 s. Only while mapping."""
+    if not _can_map():
+        return _error(t("op.no_modes"), status=403)
+    try:
+        body = await request.json()
+        vx, vy, wz = (float(body.get(k, 0.0)) for k in ("vx", "vy", "wz"))
+    except (json.JSONDecodeError, TypeError, ValueError, AttributeError):
+        return _error(t("op.teleop_bad"))
+    if not all(math.isfinite(v) for v in (vx, vy, wz)):
+        return _error(t("op.teleop_bad"))
+    try:
+        out = await asyncio.to_thread(robot.teleop, vx, vy, wz)
+    except (ValueError, RuntimeError) as e:
+        return _error(t("op.teleop_mapping_only") if "mapping" in str(e) else str(e), status=409)
+    return JSONResponse(out)
+
+
+@mcp.custom_route("/operator/live-map", methods=["GET"])
+async def operator_live_map(request: Request) -> Response:
+    grid = await asyncio.to_thread(robot.live_map) if hasattr(robot, "live_map") else None
+    if not grid:
+        return Response(status_code=204)
+    return JSONResponse(grid, headers={"Cache-Control": "no-store"})
+
+
+@mcp.custom_route("/operator/save-map", methods=["POST"])
+async def operator_save_map(request: Request) -> JSONResponse:
+    """Save the map being built as a new site, switch to it and start
+    navigating on it. The robot then has to be told where it stands."""
+    if not _can_map():
+        return _error(t("op.no_modes"), status=403)
+    try:
+        name = str((await request.json())["name"]).strip()
+        folder = folder_name(name)
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return _error(t("op.which_name"))
+    except SiteError as e:
+        return _error(str(e))
+    try:
+        saved = await asyncio.to_thread(robot.save_map, folder)
+        pgm = base64.b64decode(saved["pgm_base64"], validate=True)
+        target = create_site(name, saved["yaml"], pgm)
+    except SiteError as e:
+        return _error(str(e))
+    except (ValueError, RuntimeError, KeyError, binascii.Error) as e:
+        return _error(t("op.save_failed", why=str(e)))
+    robot.halt()
+    tokens.discard_all()
+    sites.switch(target)
+    try:
+        await asyncio.to_thread(robot.set_mode, "navigation", target.name)
+    except (ValueError, RuntimeError) as e:
+        return _error(t("op.save_failed", why=str(e)))
+    print(f"Mapped and saved {name!r} in {target}")
+    return JSONResponse({"site": target.name, "mode": await asyncio.to_thread(mode_status)})
+
+
+@mcp.custom_route("/operator/initial-pose", methods=["POST"])
+async def operator_initial_pose(request: Request) -> JSONResponse:
+    """Where the robot stands on the map, so AMCL starts from the truth."""
+    if not hasattr(robot, "set_initial_pose"):
+        return _error(t("op.no_modes"), status=403)
+    try:
+        body = await request.json()
+        x, y, yaw = float(body["x"]), float(body["y"]), float(body["yaw"])
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError):
+        return _error(t("op.pose_bad"))
+    if not all(math.isfinite(v) for v in (x, y, yaw)):
+        return _error(t("op.pose_bad"))
+    try:
+        await asyncio.to_thread(robot.set_initial_pose, x, y, yaw)
+    except (ValueError, RuntimeError) as e:
+        return _error(str(e))
+    return JSONResponse({"text": t("op.pose_set"), "level": "ALLOW"})
+
+
+@mcp.custom_route("/operator/retry", methods=["POST"])
+async def operator_retry(request: Request) -> JSONResponse:
+    """Start the robot's failed programs again (the panel's Retry)."""
+    if not hasattr(robot, "retry"):
+        return _error(t("op.no_modes"), status=403)
+    try:
+        return JSONResponse(await asyncio.to_thread(robot.retry))
+    except RuntimeError as e:
+        return _error(str(e))
 
 
 # ---- faults for the simulated robot ---------------------------------------

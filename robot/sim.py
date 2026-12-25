@@ -13,22 +13,33 @@ tests, this one takes time to get anywhere:
   - the battery drains, sags under load and is averaged over 5 s, like
     the real one's /voltage;
   - faults are injected on demand: flat battery, a box in front, lost
-    localisation, frozen telemetry, the robot on a different map.
+    localisation, frozen telemetry, the robot on a different map;
+  - it can map: in mapping mode a person drives it by hand (with the same
+    guard as the real robot's, onboard/supervisor.py) and a simulated lidar
+    reveals the flat cell by cell, the way gmapping builds a map.
+
+The flat itself (walls the lidar hits) is `world`; the map "Nav2" plans on
+is `grid`. They are the same until the robot maps the flat and the server
+switches to the map it made: then `grid` is that map and `world` is still
+the flat, so the robot stays where it is and has to be told where it stands.
 
 SIM_SPEED in .env speeds up the clock: 10 means ten simulated seconds per
 real one, for driving and for the battery alike.
 """
 from __future__ import annotations
 
+import base64
 import math
 import os
 import random
 import threading
 import time
+from array import array
 from collections import deque
 
 from gate.types import MoveProposal, Point, Pose, RobotState
 from layout.plan import clearance_map, plan_route
+from onboard.supervisor import TELEOP_LIFETIME, guard
 from robot.lights import Level as LightLevel
 
 TICK = 0.05                 # seconds of real time between updates
@@ -41,6 +52,11 @@ SAG = 0.25                  # volts lost under load while driving
 NOISE = 0.03                # volts, reading-to-reading jitter
 VOLTAGE_WINDOW = 5.0        # seconds, like the real adapter's rolling mean
 BOX = 0.25                  # radius of a dropped obstacle, metres
+SCAN_RANGE = 6.0            # metres the simulated lidar sees while mapping
+SCAN_RAYS = 180             # one ray every 2 degrees
+SCAN_PERIOD = 0.25          # seconds between map updates
+GUARD_RAYS = 72             # one every 5 degrees, for the hand-driving guard
+POSE_TOLERANCE = (0.35, math.radians(30))   # how wrong a given start pose may be
 
 
 class SimRobot:
@@ -50,7 +66,8 @@ class SimRobot:
         self._lock = threading.RLock()
         self._rand = random.Random(7)
 
-        self.grid = None
+        self.grid = None                    # the map "Nav2" has
+        self.world = None                   # the flat itself: what the lidar hits
         self.places: dict[str, Point] = {}
         self.home = Point(0.0, 0.0)
         self.pose = Pose(0.0, 0.0, 0.0)
@@ -70,6 +87,15 @@ class SimRobot:
         self._frozen_until = 0.0
         self.events: deque[tuple[float, str]] = deque(maxlen=20)
 
+        # mapping and hand driving
+        self.mode = "navigation"
+        self._score: array | None = None    # per cell: <0 seen free, >0 seen wall
+        self._start: Pose | None = None     # where mapping began
+        self._mapped: tuple | None = None   # the last map saved, to recognise it
+        self._cmd = (0.0, 0.0, 0.0)
+        self._cmd_until = 0.0
+        self._last_scan = 0.0
+
         self._running = True
         self._thread = threading.Thread(target=self._loop, name="sim", daemon=True)
         self._thread.start()
@@ -78,14 +104,25 @@ class SimRobot:
 
     def set_site(self, site) -> None:
         """The site changed. A new map starts over at the charger; new places
-        or zones drawn on the same map leave the robot where it is."""
+        or zones drawn on the same map leave the robot where it is.
+
+        The exception is the map this robot has just made: the flat has not
+        changed, only "Nav2" now plans on the new map. The robot stays put,
+        and is lost until someone tells it where it stands."""
         with self._lock:
             same_map = self.grid is not None and site.grid == self.grid
+            ours = site.grid is not None and self._mapped == _signature(site.grid)
             self.grid = site.grid
             self.places = dict(site.places)
             self.home = site.places.get(site.charger) if site.charger else None
             if self.home is None:
                 self.home = next(iter(site.places.values()), Point(0.0, 0.0))
+            if ours:
+                if not same_map:
+                    self.lost = True
+                    self._event("new map: where am I?")
+                return
+            self.world = site.grid
         if not same_map:
             self.reset()
 
@@ -127,7 +164,8 @@ class SimRobot:
     def plan(self, goal: Point, goal_name: str | None) -> MoveProposal:
         with self._lock:
             start = Point(self.pose.x, self.pose.y)
-            path = self._route_to(start, goal)
+            # Nav2 runs only in navigation mode; otherwise there is no route.
+            path = self._route_to(start, goal) if self.mode == "navigation" else []
         return MoveProposal(goal=goal, goal_name=goal_name, path=path)
 
     def drive(self, proposal: MoveProposal, speed_factor: float) -> None:
@@ -171,6 +209,82 @@ class SimRobot:
 
     def close(self) -> None:
         self._running = False
+
+    # ---- mapping, hand driving, telling it where it is ----------------
+
+    def mode_status(self) -> dict:
+        with self._lock:
+            # Where the pose arrow starts: where mapping began, or else the
+            # charger, where the simulated robot starts its day.
+            start = self._start or Pose(self.home.x, self.home.y, 0.0)
+            return {
+                "mode": self.mode,
+                "simulated": True,
+                "lidar": True,
+                "programs": [],
+                "start": {"x": round(start.x, 3), "y": round(start.y, 3),
+                          "yaw": round(start.yaw, 3)},
+            }
+
+    def set_mode(self, mode: str, map_name: str | None = None) -> None:
+        if mode not in ("idle", "mapping", "navigation"):
+            raise ValueError(mode)
+        self.halt()
+        with self._lock:
+            self._cmd_until = 0.0
+            if mode == "mapping":
+                g = self.world
+                if g is None:
+                    raise ValueError("no flat to map")
+                self._score = array("b", bytes(g.width * g.height))
+                self._start = self.pose
+                self.lost = False               # gmapping localises as it goes
+                self._scan()
+            self.mode = mode
+            self._event(mode)
+
+    def teleop(self, vx: float, vy: float, wz: float) -> dict:
+        with self._lock:
+            if self.mode != "mapping":
+                raise ValueError("hand driving only while mapping")
+            gx, gy, gw, blocked = guard(vx, vy, wz, self._ranges(GUARD_RAYS), self.radius)
+            self._cmd = (gx, gy, gw)
+            self._cmd_until = time.monotonic() + TELEOP_LIFETIME
+            return {"vx": gx, "vy": gy, "wz": gw, "blocked": blocked}
+
+    def live_map(self) -> dict | None:
+        with self._lock:
+            if self.mode != "mapping" or self._score is None:
+                return None
+            g = self.world
+            return {"width": g.width, "height": g.height, "resolution": g.resolution,
+                    "origin": list(g.origin),
+                    "cells": base64.b64encode(self._cells()).decode()}
+
+    def save_map(self, name: str) -> dict:
+        """What map_saver_cli would write: a trinary PGM and its YAML."""
+        with self._lock:
+            if self.mode != "mapping" or self._score is None:
+                raise ValueError("save a map while mapping")
+            g = self.world
+            cells = self._cells()
+            self._mapped = (g.width, g.height, g.resolution, tuple(g.origin), cells)
+        shade = {0: 254, 1: 205, 2: 0}
+        pgm = f"P5\n{g.width} {g.height}\n255\n".encode() + bytes(shade[c] for c in cells)
+        yaml = (f"image: {name}.pgm\nmode: trinary\nresolution: {g.resolution}\n"
+                f"origin: [{g.origin[0]}, {g.origin[1]}, 0.0]\nnegate: 0\n"
+                f"occupied_thresh: 0.65\nfree_thresh: 0.25\n")
+        return {"name": name, "yaml": yaml, "pgm_base64": base64.b64encode(pgm).decode()}
+
+    def set_initial_pose(self, x: float, y: float, yaw: float) -> None:
+        """AMCL is told where the robot stands. Close enough to the truth and
+        it localises; too far off and it stays lost, and the gate says so."""
+        with self._lock:
+            d = math.hypot(x - self.pose.x, y - self.pose.y)
+            turn = abs((yaw - self.pose.yaw + math.pi) % (2 * math.pi) - math.pi)
+            ok = d <= POSE_TOLERANCE[0] and turn <= POSE_TOLERANCE[1]
+            self.lost = not ok
+            self._event("initial pose accepted" if ok else "initial pose is not where I am")
 
     # ---- faults, for the panel and the scenario runner ----------------
 
@@ -245,12 +359,15 @@ class SimRobot:
         while self._running:
             time.sleep(TICK)
             now = time.monotonic()
-            dt = (now - last) * self.speed
+            real = now - last
+            dt = real * self.speed
             last = now
             with self._lock:
                 self._drain(dt, now)
                 if self.moving:
                     self._advance(dt)
+                if self.mode == "mapping":
+                    self._hand_drive(real, now)
 
     def _drain(self, dt: float, now: float) -> None:
         per_second = (FULL - EMPTY) / (DRIVE_HOURS * 3600)
@@ -334,7 +451,7 @@ class SimRobot:
     def _lidar(self) -> float:
         """Distance from the robot's centre to the nearest wall or box."""
         best = 12.0                             # RPLIDAR A1 range
-        g = self.grid
+        g = self.world
         if g is not None:
             dist = clearance_map(g)
             c = math.floor((self.pose.x - g.origin[0]) / g.resolution)
@@ -347,3 +464,93 @@ class SimRobot:
 
     def _event(self, text: str) -> None:
         self.events.append((time.monotonic(), text))
+
+    # ---- mapping helpers ----------------------------------------------
+
+    def _hand_drive(self, dt: float, now: float) -> None:
+        """Hand driving runs on the real clock: a person is steering."""
+        if now < self._cmd_until:
+            vx, vy, wz, _ = guard(*self._cmd, self._ranges(GUARD_RAYS), self.radius)
+            c, s = math.cos(self.pose.yaw), math.sin(self.pose.yaw)
+            x = self.pose.x + (vx * c - vy * s) * dt
+            y = self.pose.y + (vx * s + vy * c) * dt
+            yaw = (self.pose.yaw + wz * dt + math.pi) % (2 * math.pi) - math.pi
+            if self._free(x, y):
+                self.pose = Pose(x, y, yaw)
+            else:
+                self.pose = Pose(self.pose.x, self.pose.y, yaw)
+        if now - self._last_scan >= SCAN_PERIOD:
+            self._scan()
+
+    def _wall_at(self, x: float, y: float) -> bool | None:
+        """True for a wall or box, False for floor, None outside the flat."""
+        g = self.world
+        c = math.floor((x - g.origin[0]) / g.resolution)
+        r = g.height - 1 - math.floor((y - g.origin[1]) / g.resolution)
+        if not (0 <= c < g.width and 0 <= r < g.height):
+            return None
+        if g.cells[r * g.width + c] == 2:
+            return True
+        return any(math.hypot(x - ox, y - oy) <= rad for ox, oy, rad in self.obstacles)
+
+    def _free(self, x: float, y: float) -> bool:
+        for k in range(8):
+            a = k * math.pi / 4
+            if self._wall_at(x + math.cos(a) * self.radius, y + math.sin(a) * self.radius):
+                return False
+        return self._wall_at(x, y) is False
+
+    def _ray(self, angle: float, reach: float):
+        """Walk out from the robot: (distance, cells passed, cell hit)."""
+        g = self.world
+        step = g.resolution / 2
+        dx, dy = math.cos(angle) * step, math.sin(angle) * step
+        x, y = self.pose.x, self.pose.y
+        passed, last = [], None
+        for i in range(1, int(reach / step) + 1):
+            x += dx
+            y += dy
+            c = math.floor((x - g.origin[0]) / g.resolution)
+            r = g.height - 1 - math.floor((y - g.origin[1]) / g.resolution)
+            if not (0 <= c < g.width and 0 <= r < g.height):
+                return reach, passed, None
+            idx = r * g.width + c
+            if g.cells[idx] == 2 or any(math.hypot(x - ox, y - oy) <= rad
+                                        for ox, oy, rad in self.obstacles):
+                return i * step, passed, idx
+            if idx != last:
+                passed.append(idx)
+                last = idx
+        return reach, passed, None
+
+    def _ranges(self, rays: int, reach: float = 1.0) -> list[tuple[float, float]]:
+        """A lidar scan in the robot's frame: (angle, distance). The guard
+        only cares about the next metre, so that is all it looks at."""
+        out = []
+        for k in range(rays):
+            rel = k * 2 * math.pi / rays - math.pi
+            d, _, _ = self._ray(self.pose.yaw + rel, reach)
+            out.append((rel, d))
+        return out
+
+    def _scan(self) -> None:
+        """One lidar sweep into the growing map, like gmapping's update."""
+        self._last_scan = time.monotonic()
+        score = self._score
+        if score is None:
+            return
+        for k in range(SCAN_RAYS):
+            _, passed, hit = self._ray(k * 2 * math.pi / SCAN_RAYS, SCAN_RANGE)
+            for idx in passed:
+                if score[idx] > -10:
+                    score[idx] -= 1
+            if hit is not None:
+                score[hit] = min(10, score[hit] + 3)
+
+    def _cells(self) -> bytes:
+        """The growing map in the site format: 0 floor, 1 unknown, 2 wall."""
+        return bytes(2 if v >= 2 else 0 if v <= -1 else 1 for v in self._score)
+
+
+def _signature(g) -> tuple:
+    return (g.width, g.height, g.resolution, tuple(g.origin), g.cells)

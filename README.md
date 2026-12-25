@@ -330,12 +330,26 @@ in both.
 
 ### Against the real robot
 
-On the robot, start the laser bring-up, Nav2, rosbridge and the plan relay
-(`onboard/plan_relay.py`, run inside the robot's container), then point the
-server at it:
+Once, on the Pi (outside Docker), from the repository folder:
 
 ```bash
-ROBOT_HOST=192.168.x.x SITE=obyvak python server.py
+sudo ./onboard/install.sh
+```
+
+From then on the robot needs no terminal. Switched on, it starts the
+`rosmaster` container, and inside it `onboard/supervisor.py`, which brings up
+the driver, the lidar, rosbridge and the plan relay, and keeps them up: a
+program that dies, or complains at start-up ("IMU is in free fall"), is
+restarted, at most five times, then reported in the panel as failed. The
+commands it may run are a fixed list in `onboard/robot.json` (the same ones
+as in `tahak.txt`); nothing from the network ever reaches a shell. Check
+there whether `laser_bringup_launch.py` already starts the chassis driver:
+two drivers on one serial port fight.
+
+On the notebook, one command starts the robot server and the panel:
+
+```bash
+./start.sh 192.168.x.x          # or ROBOT_HOST in .env; no argument = simulation
 ```
 
 `RosRobot` reads `/voltage`, `/odom`, `/amcl_pose` and `/scan`. Routes come
@@ -423,6 +437,38 @@ stops the robot.
 `SIM=0` runs the old in-memory `FakeRobot` instead, which teleports; the unit
 tests use it.
 
+### Mapping a room from the panel
+
+A new room is mapped from the panel, start to finish, with the real robot or
+the simulated one:
+
+1. **Map a new room.** The robot switches to mapping (gmapping on the robot,
+   a simulated lidar in the simulation) and the map grows on screen.
+2. **Drive it round** with W A S D (Q E to turn) or the on-screen buttons,
+   which also work from a phone. Slowly, and back to where you started, so
+   the map closes on itself.
+3. **Save the map…** and give it a name. It becomes a new site, and the
+   robot switches to navigation on it.
+4. **Where is the robot?** AMCL does not know where the robot stands on a
+   map it has just been given. The arrow starts where mapping began, which
+   is (0, 0, 0) on a map the robot made: if the robot is back there, one
+   click. Otherwise click where it stands and drag the way it faces. A wrong
+   answer is not hidden: the robot stays lost and the gate will not move it.
+5. Add places, the charger and forbidden zones in the editor, as before.
+
+Hand driving is the one place a person moves the robot without the gate, so
+it has rules of its own, enforced on the robot (`onboard/supervisor.py`), not
+in the browser:
+
+- only in mapping mode, and never reachable by the model;
+- only while a key or button is held, and each command lives 0.3 s: let go,
+  close the tab or lose the Wi-Fi, and the robot sends itself zero (many
+  drivers keep the last speed they were given, so silence would not do);
+- at most 0.15 m/s and 0.8 rad/s;
+- the lidar blocks driving towards anything closer than the robot's radius
+  plus 12 cm plus half a second of travel. Backing away and turning on the
+  spot stay allowed. The simulation uses the very same function.
+
 ### The robot's own microphone (reSpeaker XVF3800)
 
 The panel's microphone needs someone at the notebook. The robot can also
@@ -502,9 +548,11 @@ often each matched what was expected, with the measured times.
 pytest
 ```
 
-213 cases: the gate, sites and maps, measuring the map, both languages,
+240 cases: the gate, sites and maps, measuring the map, both languages,
 the robot's microphone (short answers, the hidden token, the direction
-check, the listening logic), and the whole server against the simulated robot — every
+check, the listening logic), mapping (the hand-driving guard, restarts on
+the robot, the simulated robot mapping the flat, saving and the start pose),
+and the whole server against the simulated robot — every
 verdict in the flat, faults, a trip that arrives, tokens that must not work,
 and the watch stopping a re-planned route, frozen telemetry and lost
 localisation. The simulation tests drive in real time and take a few
@@ -554,7 +602,8 @@ robot/         adapter Protocol, SimRobot, FakeRobot, RosRobot, tokens, light ba
 host/          MCP client, agent loop, model backends, FastAPI server, operator panel,
                short answers and turns, speech in and out for the robot's microphone
 layout/        sites: maps, places and zones, the change log; measuring the map; the sim planner
-onboard/       runs on the robot: plan relay (in Docker), voice client (outside it)
+onboard/       runs on the robot: supervisor and plan relay (in Docker), voice client
+               (outside it), install.sh for the services that start them
 tools/         the simulated flat's generator and the scenario runner
 sites/         one folder per room: map, places, forbidden zones
 patches/       the change to Yahboom's driver node

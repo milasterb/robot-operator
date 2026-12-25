@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import json
 import math
+import os
 import statistics
 import threading
 import time
+import urllib.error
+import urllib.request
 from collections import deque
 
 import roslibpy
@@ -35,6 +39,16 @@ SPEED_PARAMS = (
 )
 PARAM_DOUBLE = 3            # rcl_interfaces/ParameterType.PARAMETER_DOUBLE
 
+# onboard/supervisor.py, inside the robot's container: modes, mapping,
+# hand driving, the initial pose. Not rosbridge: these start and stop ROS
+# programs, which nothing inside ROS can do.
+SUPERVISOR_PORT = int(os.environ.get("SUPERVISOR_PORT", "8765"))
+SUPERVISOR_KEY = os.environ.get("SUPERVISOR_KEY", "")
+
+
+class SupervisorError(RuntimeError):
+    pass
+
 
 class RosRobot:
     """Talks to a ROSMASTER X3 over rosbridge. Same shape as FakeRobot.
@@ -54,6 +68,8 @@ class RosRobot:
     def __init__(self, host: str, port: int = 9090) -> None:
         self.ros = roslibpy.Ros(host=host, port=port)
         self._lock = threading.Lock()
+        self._supervisor = f"http://{host}:{SUPERVISOR_PORT}"
+        self._mode_cache: tuple[float, dict] = (0.0, {})
 
         self._voltages: deque[tuple[float, float]] = deque()  # (time, volts)
         self._pose = Pose(0.0, 0.0, 0.0)   # map frame, from AMCL
@@ -488,3 +504,69 @@ def _pose_stamped(p: Point, yaw: float = 0.0) -> dict:
             },
         },
     }
+
+
+    # ---- the supervisor: modes, mapping, hand driving ------------------
+
+    def _ask(self, method: str, path: str, body: dict | None = None,
+             timeout: float = 5.0) -> dict:
+        data = json.dumps(body).encode() if body is not None else None
+        headers = {"content-type": "application/json"}
+        if SUPERVISOR_KEY:
+            headers["x-supervisor-key"] = SUPERVISOR_KEY
+        req = urllib.request.Request(self._supervisor + path, data=data, headers=headers,
+                                     method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as res:
+                return json.loads(res.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            try:
+                why = json.loads(e.read()).get("error", str(e))
+            except ValueError:
+                why = str(e)
+            raise SupervisorError(why) from e
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            raise SupervisorError(f"the robot's supervisor does not answer: {e}") from e
+
+    def mode_status(self) -> dict:
+        """Cached for a second: the panel asks with every refresh."""
+        at, cached = self._mode_cache
+        if time.monotonic() - at < 1.0 and cached:
+            return cached
+        try:
+            status = self._ask("GET", "/status", timeout=2.0)
+        except SupervisorError as e:
+            status = {"mode": "unknown", "problem": str(e), "programs": []}
+        # gmapping starts its map where the robot stood when mapping began,
+        # so that is (0, 0, 0) in the map it saves.
+        status.setdefault("start", {"x": 0.0, "y": 0.0, "yaw": 0.0})
+        self._mode_cache = (time.monotonic(), status)
+        return status
+
+    def set_mode(self, mode: str, map_name: str | None = None) -> None:
+        if mode != "navigation":
+            self.halt()
+        self._ask("POST", "/mode", {"mode": mode, "map": map_name}, timeout=30.0)
+        self._mode_cache = (0.0, {})
+
+    def teleop(self, vx: float, vy: float, wz: float) -> dict:
+        try:
+            return self._ask("POST", "/teleop", {"vx": vx, "vy": vy, "wz": wz}, timeout=1.0)
+        except SupervisorError as e:
+            raise ValueError(str(e)) from e
+
+    def live_map(self) -> dict | None:
+        try:
+            return self._ask("GET", "/map", timeout=3.0)
+        except SupervisorError:
+            return None
+
+    def save_map(self, name: str) -> dict:
+        return self._ask("POST", "/save", {"name": name}, timeout=60.0)
+
+    def set_initial_pose(self, x: float, y: float, yaw: float) -> None:
+        self._ask("POST", "/initialpose", {"x": x, "y": y, "yaw": yaw})
+
+    def retry(self) -> dict:
+        return self._ask("POST", "/retry", {})
+
