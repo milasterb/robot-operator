@@ -58,6 +58,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PORT = int(os.environ.get("SUPERVISOR_PORT", "8765"))
+# Where the supervisor and rosbridge listen. 127.0.0.1 when the server runs
+# on the robot too (nobody on the network can drive it then); 0.0.0.0 when
+# the server runs on a notebook and has to reach them over Wi-Fi.
+BIND = os.environ.get("SUPERVISOR_BIND", "")
 KEY = os.environ.get("SUPERVISOR_KEY", "")
 CONFIG = Path(os.environ.get("SUPERVISOR_CONFIG", Path(__file__).with_name("robot.json")))
 
@@ -224,6 +228,7 @@ class Programs:
         self.config = config
         self.shell = config.get("shell", ["bash", "-i", "-c"])
         self.maps_dir = Path(config.get("maps_dir", "/root/maps"))
+        self.bind = BIND or config.get("bind", "127.0.0.1")
         self.base = [self._program(p) for p in config.get("base", [])]
         self.mode = "idle"
         self.map = None
@@ -231,7 +236,7 @@ class Programs:
         self._lock = threading.Lock()
 
     def _program(self, spec: dict, **values) -> Program:
-        cmd = spec["cmd"].format(**values) if values else spec["cmd"]
+        cmd = spec["cmd"].format(bind=self.bind, **values)
         return Program(spec["name"], cmd, self.shell, spec.get("restart_on", ()),
                        float(spec.get("complaint_window", 20)),
                        int(self.config.get("max_restarts", 5)),
@@ -539,9 +544,10 @@ def make_handler(supervisor: Supervisor):
 def main() -> int:
     config = json.loads(CONFIG.read_text(encoding="utf-8"))
     supervisor = Supervisor(config)
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), make_handler(supervisor))
+    bind = supervisor.programs.bind
+    server = ThreadingHTTPServer((bind, PORT), make_handler(supervisor))
     threading.Thread(target=supervisor.programs.start_base, daemon=True).start()
-    print(f"[supervisor] on port {PORT}, config {CONFIG}", flush=True)
+    print(f"[supervisor] on {bind}:{PORT}, config {CONFIG}", flush=True)
 
     def bye(*_):
         supervisor.programs.stop_all()

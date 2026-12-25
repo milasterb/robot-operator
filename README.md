@@ -330,26 +330,49 @@ in both.
 
 ### Against the real robot
 
-Once, on the Pi (outside Docker), from the repository folder:
+Everything runs on the robot. Once, on the Pi (outside Docker), in the
+repository folder: put a PIN and the model in `.env`, then install.
 
 ```bash
+cp .env.example .env      # then set at least:
+#   PANEL_PIN=4821                        the panel asks for it
+#   LLM_BACKEND=ollama
+#   OLLAMA_URL=http://<notebook>:11434    the model stays on the notebook
 sudo ./onboard/install.sh
 ```
 
-From then on the robot needs no terminal. Switched on, it starts the
-`rosmaster` container, and inside it `onboard/supervisor.py`, which brings up
-the driver, the lidar, rosbridge and the plan relay, and keeps them up: a
-program that dies, or complains at start-up ("IMU is in free fall"), is
-restarted, at most five times, then reported in the panel as failed. The
-commands it may run are a fixed list in `onboard/robot.json` (the same ones
-as in `tahak.txt`); nothing from the network ever reaches a shell. Check
-there whether `laser_bringup_launch.py` already starts the chassis driver:
-two drivers on one serial port fight.
+From then on the robot needs no terminal. Switch it on, wait a minute and
+open `http://<robot>:8080` on the notebook or a phone. The Pi starts:
 
-On the notebook, one command starts the robot server and the panel:
+- **the `rosmaster` container and `onboard/supervisor.py` inside it**, which
+  brings up the driver, the lidar, rosbridge and the plan relay and keeps them
+  up. A program that dies, or complains at start-up ("IMU is in free fall"),
+  is restarted, at most five times, then shown in the panel as failed. The
+  commands it may run are a fixed list in `onboard/robot.json` (the ones in
+  `tahak.txt`); nothing from the network ever reaches a shell. Check there
+  whether `laser_bringup_launch.py` already starts the chassis driver: two
+  drivers on one serial port fight.
+- **the server** (the gate and the trip watch) right next to the robot. On the
+  notebook, a dropped Wi-Fi link would leave a trip under way unwatched: Nav2
+  would drive on to its goal with nobody checking. On the robot the watch
+  keeps watching.
+- **the panel and the agent**, behind `PANEL_PIN`. The panel can confirm
+  trips, and on the robot anyone on the network could open it.
+- **the reSpeaker**, with `VOICE_ENABLED=1` in `.env`.
+
+With the server on the robot, the supervisor and rosbridge listen only on
+the robot itself (when the container uses host networking, as Yahboom's
+does), so nobody on the network can publish `/cmd_vel` past the gate.
+
+The model stays on the notebook: let Ollama listen on the network there
+(`sudo systemctl edit ollama`, add `Environment="OLLAMA_HOST=0.0.0.0"`,
+restart it). With internet, `LLM_BACKEND=anthropic` needs no notebook at all.
+
+To run the server on the notebook instead, as before:
 
 ```bash
-./start.sh 192.168.x.x          # or ROBOT_HOST in .env; no argument = simulation
+SERVER_HERE=0 sudo -E ./onboard/install.sh      # on the Pi: container + supervisor only
+./start.sh 192.168.x.x                         # on the notebook; no argument = simulation
 ```
 
 `RosRobot` reads `/voltage`, `/odom`, `/amcl_pose` and `/scan`. Routes come
@@ -506,21 +529,23 @@ python -m piper_tts.download_voices cs_CZ-jirka-medium   # older piper: python -
 uvicorn host.server:app --host 0.0.0.0 --port 8080
 ```
 
-`--host 0.0.0.0` lets the robot reach the host, and with it everyone on the
-network reaches the panel too. Use a network you trust, and set `VOICE_KEY`
-so the voice routes at least want the shared secret.
+With the host on the notebook instead, `--host 0.0.0.0` lets the robot reach
+it, and `VOICE_KEY` (the same in both `.env` files) is then required.
 
-**On the Pi (outside Docker):**
+**On the Pi:** set `VOICE_ENABLED=1` (and `VOSK_MODEL`, `XVF_HOST`) in `.env`
+and run `sudo ./onboard/install.sh` again; the voice client then starts with
+the robot and talks to the host on the robot itself. To try it by hand first:
 
 ```bash
 sudo apt install libportaudio2 libusb-1.0-0
-python3 -m venv ~/voice && ~/voice/bin/pip install -r onboard/voice/requirements.txt
-~/voice/bin/python -m onboard.voice --list     # is the reSpeaker there?
-~/voice/bin/python -m onboard.voice --test     # loudness of each channel, then a beep
-VOICE_HOST=http://<notebook>:8080 VOICE_KEY=... VOSK_MODEL=~/vosk-model-small-cs-0.4-rhasspy \
-  XVF_HOST=~/reSpeaker_XVF3800_USB_4MIC_ARRAY/python_control/xvf_host.py \
-  ~/voice/bin/python -m onboard.voice
+.venv/bin/pip install -r onboard/voice/requirements.txt
+.venv/bin/python -m onboard.voice --list     # is the reSpeaker there?
+.venv/bin/python -m onboard.voice --test     # loudness of each channel, then a beep
 ```
+
+The voice routes take sentences only from the robot itself, or from a client
+that sends `VOICE_KEY`: a spoken "yes" sent over the network could otherwise
+confirm a trip.
 
 `XVF_HOST` is Seeed's host-control script (direction of arrival, ring light).
 If it needs sudo to reach the device, add a udev rule instead:

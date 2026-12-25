@@ -348,3 +348,58 @@ def test_the_respeaker_answers_are_parsed():
     assert parse_numbers("DOA_VALUE: [135]") == [135.0]
     assert parse_numbers("VERSION: [2, 0, 7]") == [2.0, 0.0, 7.0]
     assert parse_numbers("error") == []
+
+
+# ---- the panel's PIN, and who may use the voice routes ----------------------
+
+@pytest.fixture
+def panel(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import host.server as hs
+
+    monkeypatch.setenv("PANEL_PIN", "4821")
+    hs._tries.clear()
+    return TestClient(hs.app)        # no lifespan: no robot server needed
+
+
+def test_without_the_pin_the_panel_shows_only_the_login(panel):
+    page = panel.get("/")
+    assert page.status_code == 200 and 'name="pin"' in page.text
+    assert panel.get("/api/scene").status_code == 401
+    assert panel.post("/api/operator/confirm", json={"token": "x"}).status_code == 401
+
+
+def test_the_right_pin_opens_it_and_a_wrong_one_does_not(panel):
+    assert panel.post("/login", data={"pin": "0000"}, follow_redirects=False).status_code == 401
+    res = panel.post("/login", data={"pin": "4821"}, follow_redirects=False)
+    assert res.status_code == 303 and "robot_operator" in res.cookies
+    page = panel.get("/")
+    assert 'name="pin"' not in page.text and "Robot Operator" in page.text
+
+
+def test_too_many_wrong_pins_lock_the_door_for_a_while(panel):
+    for _ in range(5):
+        panel.post("/login", data={"pin": "1111"})
+    res = panel.post("/login", data={"pin": "4821"}, follow_redirects=False)
+    assert res.status_code == 401                     # even the right one, for now
+
+
+def test_the_websocket_needs_the_pin_too(panel):
+    from starlette.websockets import WebSocketDisconnect
+
+    with pytest.raises(WebSocketDisconnect):
+        with panel.websocket_connect("/ws") as ws:
+            ws.receive_text()
+
+
+def test_voice_from_the_network_needs_the_key(panel, monkeypatch):
+    import host.server as hs
+
+    monkeypatch.setattr(hs, "VOICE_KEY", "")
+    wav = write_wav(array("h", [0] * 1600).tobytes(), RATE)
+    # TestClient is not on this machine: without a key set, refused.
+    assert panel.post("/api/voice/utterance?doa=90", content=wav).status_code == 401
+    assert panel.post("/api/voice/stop").status_code == 401
+    monkeypatch.setattr(hs, "VOICE_KEY", "s3cret")
+    assert panel.post("/api/voice/stop", headers={"x-voice-key": "nope"}).status_code == 401

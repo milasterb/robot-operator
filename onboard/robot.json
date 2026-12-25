@@ -9,8 +9,11 @@
     "If laser_bringup already starts the chassis driver, drop the bringup entry:",
     "two drivers on one serial port fight each other.",
     "scan_offset_deg: if the lidar's zero points backwards, set 180.",
-    "robot_radius: half the X3's width, metres, for the hand-driving guard."
+    "robot_radius: half the X3's width, metres, for the hand-driving guard.",
+    "bind: where the supervisor and rosbridge listen. install.sh sets it for you",
+    "(SUPERVISOR_BIND): 127.0.0.1 with the server on the robot, 0.0.0.0 without."
   ],
+  "bind": "127.0.0.1",
   "shell": ["bash", "-i", "-c"],
   "maps_dir": "/root/maps",
   "max_restarts": 5,
@@ -33,7 +36,7 @@
     },
     {
       "name": "rosbridge",
-      "cmd": "ros2 launch rosbridge_server rosbridge_websocket_launch.xml"
+      "cmd": "ros2 launch rosbridge_server rosbridge_websocket_launch.xml address:={bind}"
     },
     {
       "name": "plan_relay",

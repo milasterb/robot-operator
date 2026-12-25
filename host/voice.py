@@ -16,6 +16,7 @@ cs_CZ-jirka-medium, then point PIPER_VOICE_CS at the .onnx file.
 
     STT_MODEL        small (default), medium, large-v3 ... larger = better Czech
     STT_DEVICE       auto (default), cuda or cpu
+    STT_COMPUTE      auto (default): the fastest the hardware has, int8 on a Pi
     PIPER_VOICE_CS   path to the Czech .onnx voice
     PIPER_VOICE_EN   path to the English .onnx voice
 """
@@ -82,6 +83,7 @@ class Ears:
     def __init__(self) -> None:
         self.size = os.environ.get("STT_MODEL", "small")
         self.device = os.environ.get("STT_DEVICE", "auto")
+        self.compute = os.environ.get("STT_COMPUTE", "auto")
         self._model = None
         self._lock = threading.Lock()
         self.problem: str | None = None
@@ -98,7 +100,7 @@ class Ears:
         if self._model is None:
             from faster_whisper import WhisperModel
 
-            self._model = WhisperModel(self.size, device=self.device, compute_type="default")
+            self._model = WhisperModel(self.size, device=self.device, compute_type=self.compute)
         return self._model
 
     def transcribe(self, samples: array, language: str, hint: str = "") -> str:

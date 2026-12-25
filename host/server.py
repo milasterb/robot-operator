@@ -2,8 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
+import hmac
+import html
 import json
 import os
+import secrets
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -11,7 +15,7 @@ from pathlib import Path
 import httpx
 from i18n import SUPPORTED, language, set_language, t
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .agent import Agent
@@ -57,10 +61,12 @@ async def operator_call(action: str, body: dict) -> dict:
 turns = Turns(agent, operator_call, broadcast)
 ears = Ears()
 mouth = Mouth()
-# Shared secret for the robot's microphone, if set: the voice routes then
-# need the header X-Voice-Key. The host has to listen on the network for the
-# robot to reach it, so on any network you do not trust, set this.
+# Shared secret for the robot's microphone. The voice client on the same
+# machine (the robot, when the host runs there) needs none; from anywhere
+# else the voice routes want the header X-Voice-Key, and without a key set
+# they refuse: a spoken "yes" sent over the network could confirm a trip.
 VOICE_KEY = os.environ.get("VOICE_KEY", "")
+LOCAL = {"127.0.0.1", "::1", "localhost"}
 
 
 @asynccontextmanager
@@ -75,6 +81,89 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+
+
+# ---- the panel's PIN ----------------------------------------------------------
+# When the host runs on the robot, anyone on the same network can open the
+# panel, and the panel can confirm trips. PANEL_PIN in .env makes it ask
+# first. The model never could confirm a trip; with a PIN, a stranger on the
+# school Wi-Fi cannot either.
+
+COOKIE = "robot_operator"
+SESSION_HOURS = 12
+MAX_TRIES, LOCKOUT = 5, 30.0          # wrong PINs in a row, then seconds of silence
+_SECRET = secrets.token_bytes(32)     # new on every start: a restart logs everyone out
+_tries: dict[str, tuple[int, float]] = {}
+
+
+def panel_pin() -> str:
+    return os.environ.get("PANEL_PIN", "").strip()
+
+
+def _session() -> str:
+    return hmac.new(_SECRET, b"panel:" + panel_pin().encode(), hashlib.sha256).hexdigest()
+
+
+def signed_in(cookies) -> bool:
+    return not panel_pin() or hmac.compare_digest(cookies.get(COOKIE, ""), _session())
+
+
+def _login_page(error: str = "") -> HTMLResponse:
+    cs = language() == "cs"
+    title = "Robot Operator"
+    ask = "Zadej PIN panelu" if cs else "Enter the panel's PIN"
+    go = "Otevřít" if cs else "Open"
+    note = html.escape(error)
+    return HTMLResponse(f"""<!doctype html><html lang="{language()}"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title>
+<style>body{{background:#171a1e;color:#e6e9ed;font:15px system-ui,sans-serif;display:grid;
+place-items:center;height:100vh;margin:0}}form{{background:#1e2227;padding:28px 30px;
+border-radius:12px;border:1px solid #2c3138;min-width:260px}}h1{{font-size:17px;margin:0 0 4px}}
+p{{color:#929ba6;margin:0 0 16px}}input{{width:100%;box-sizing:border-box;font-size:22px;
+letter-spacing:.3em;padding:10px;border-radius:8px;border:1px solid #2c3138;background:#14171a;
+color:#e6e9ed}}button{{margin-top:12px;width:100%;padding:10px;border-radius:8px;border:0;
+background:#5fb87a;color:#14171a;font-weight:600;font-size:15px}}.e{{color:#f08a80;margin-top:10px}}</style>
+<form method="post" action="/login"><h1>{title}</h1><p>{ask}</p>
+<input name="pin" type="password" inputmode="numeric" autocomplete="current-password" autofocus>
+<button>{go}</button>{f'<div class="e">{note}</div>' if note else ''}</form></html>""",
+                        status_code=401 if error else 200)
+
+
+@app.middleware("http")
+async def pin_gate(request: Request, call_next):
+    path = request.url.path
+    # The voice routes have their own rule (_voice_allowed); /login is the way in.
+    if signed_in(request.cookies) or path == "/login" or path.startswith("/api/voice"):
+        return await call_next(request)
+    if path == "/":
+        return _login_page()
+    return JSONResponse({"error": "PIN"}, status_code=401)
+
+
+@app.post("/login")
+async def login(request: Request) -> Response:
+    who = request.client.host if request.client else "?"
+    count, until = _tries.get(who, (0, 0.0))
+    cs = language() == "cs"
+    if time.monotonic() < until:
+        return _login_page("Příliš mnoho pokusů, chvíli počkej." if cs
+                           else "Too many tries, wait a moment.")
+    form = (await request.body()).decode(errors="ignore")
+    pin = ""
+    for part in form.split("&"):
+        key, _, value = part.partition("=")
+        if key == "pin":
+            from urllib.parse import unquote_plus
+            pin = unquote_plus(value).strip()
+    if not panel_pin() or not hmac.compare_digest(pin, panel_pin()):
+        count += 1
+        _tries[who] = (0, time.monotonic() + LOCKOUT) if count >= MAX_TRIES else (count, 0.0)
+        return _login_page("Špatný PIN." if cs else "Wrong PIN.")
+    _tries.pop(who, None)
+    res = RedirectResponse("/", status_code=303)
+    res.set_cookie(COOKIE, _session(), max_age=SESSION_HOURS * 3600,
+                   httponly=True, samesite="strict")
+    return res
 
 
 async def sync_language() -> str:
@@ -161,6 +250,9 @@ async def llm() -> dict:
 
 @app.websocket("/ws")
 async def ws(socket: WebSocket) -> None:
+    if not signed_in(socket.cookies):
+        await socket.close(code=4401)    # no PIN, no conversation with the robot
+        return
     await socket.accept()
     clients.add(socket)
     try:
@@ -201,7 +293,10 @@ async def places_hint() -> str:
 
 
 def _voice_allowed(request: Request) -> bool:
-    return not VOICE_KEY or request.headers.get("x-voice-key") == VOICE_KEY
+    """The voice client on this machine may speak; anyone else needs the key."""
+    if VOICE_KEY and hmac.compare_digest(request.headers.get("x-voice-key", ""), VOICE_KEY):
+        return True
+    return not VOICE_KEY and request.client is not None and request.client.host in LOCAL
 
 
 async def _answer(heard: str, events: list[dict]) -> dict:
