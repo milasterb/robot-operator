@@ -33,7 +33,7 @@ if [ "$(id -u)" -ne 0 ]; then
   echo "Run with sudo: sudo ./onboard/install.sh" >&2
   exit 1
 fi
-setting() { grep -E "^$1=" "$ENVFILE" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"' || true; }
+setting() { grep -E "^$1=" "$ENVFILE" 2>/dev/null | tail -1 | cut -d= -f2- | sed 's/[[:space:]]\+#.*$//' | tr -d '"' || true; }
 
 if [ "$SERVER_HERE" = "1" ] && [ -z "$(setting PANEL_PIN)" ]; then
   echo "Set PANEL_PIN=... in $ENVFILE first: the panel will be open to the whole network," >&2

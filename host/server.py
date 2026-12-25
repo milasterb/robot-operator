@@ -7,6 +7,7 @@ import hmac
 import html
 import json
 import os
+import re
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -97,7 +98,8 @@ _tries: dict[str, tuple[int, float]] = {}
 
 
 def panel_pin() -> str:
-    return os.environ.get("PANEL_PIN", "").strip()
+    # systemd hands over "1234  # my pin" whole; cut a trailing comment off
+    return re.sub(r"\s+#.*$", "", os.environ.get("PANEL_PIN", "")).strip()
 
 
 def _session() -> str:

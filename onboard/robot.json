@@ -6,8 +6,8 @@
     "which sources ROS and the Yahboom workspace, the same as typing in docker exec.",
     "base: started with the supervisor and kept up. restart_on: start-up complaints",
     "that mean 'restart me' (only within complaint_window seconds of a start).",
-    "If laser_bringup already starts the chassis driver, drop the bringup entry:",
-    "two drivers on one serial port fight each other.",
+    "laser_bringup_launch.py starts the chassis driver (bringup X3) and the lidar",
+    "together, so it is the only bringup here: two drivers on one serial port fight.",
     "scan_offset_deg: if the lidar's zero points backwards, set 180.",
     "robot_radius: half the X3's width, metres, for the hand-driving guard.",
     "bind: where the supervisor and rosbridge listen. install.sh sets it for you",
@@ -24,12 +24,6 @@
   "base": [
     {
       "name": "bringup",
-      "cmd": "ros2 launch yahboomcar_bringup yahboomcar_bringup_X3_launch.py",
-      "restart_on": ["free fall"],
-      "complaint_window": 20
-    },
-    {
-      "name": "lidar",
       "cmd": "ros2 launch yahboomcar_nav laser_bringup_launch.py",
       "restart_on": ["free fall"],
       "complaint_window": 20

@@ -349,9 +349,9 @@ open `http://<robot>:8080` on the notebook or a phone. The Pi starts:
   up. A program that dies, or complains at start-up ("IMU is in free fall"),
   is restarted, at most five times, then shown in the panel as failed. The
   commands it may run are a fixed list in `onboard/robot.json` (the ones in
-  `tahak.txt`); nothing from the network ever reaches a shell. Check there
-  whether `laser_bringup_launch.py` already starts the chassis driver: two
-  drivers on one serial port fight.
+  `tahak.txt`); nothing from the network ever reaches a shell.
+  `laser_bringup_launch.py` starts the chassis driver and the lidar together,
+  so it is the only bringup: two drivers on one serial port would fight.
 - **the server** (the gate and the trip watch) right next to the robot. On the
   notebook, a dropped Wi-Fi link would leave a trip under way unwatched: Nav2
   would drive on to its goal with nobody checking. On the robot the watch
