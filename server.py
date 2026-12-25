@@ -533,9 +533,10 @@ async def operator_sites(request: Request) -> JSONResponse:
         "sites": list_sites(),
         "active": sites.folder.name,
         # The robot's own map lives on the robot, and the fences only mean
-        # something in that map's frame. With a real robot connected the
-        # site is chosen at startup (SITE=...), not switched from a browser.
-        "switchable": not ROBOT_HOST,
+        # something in that map's frame. A real robot with the supervisor
+        # restarts Nav2 on the chosen site's map (/root/maps/<folder>.yaml);
+        # without one, the site is chosen at startup (SITE=...).
+        "switchable": not ROBOT_HOST or _can_map(),
     })
 
 
@@ -559,15 +560,26 @@ async def operator_new_site(request: Request) -> JSONResponse:
 
 @mcp.custom_route("/operator/active", methods=["POST"])
 async def operator_switch(request: Request) -> JSONResponse:
-    if ROBOT_HOST:
+    if ROBOT_HOST and not _can_map():
         return _error(t("op.real_robot"), status=403)
     try:
         folder = site_folder(str((await request.json())["folder"]))
-        sites.switch(folder)
+        load_site(folder)                     # readable at all?
     except (json.JSONDecodeError, KeyError, TypeError):
         return _error(t("op.which_site"))
     except SiteError as e:
         return _error(str(e))
+    if ROBOT_HOST and _mode() == "navigation":
+        # Nav2 must run on the same map the fences are drawn on: switch it
+        # first, and only then the site, so a missing map changes nothing.
+        robot.halt()
+        watch.end()
+        try:
+            await asyncio.to_thread(robot.set_mode, "navigation", folder.name)
+        except (ValueError, RuntimeError) as e:
+            return _error(str(e))
+        _recheck_map_soon()
+    sites.switch(folder)
     return await operator_site(request)
 
 
@@ -625,6 +637,20 @@ def _can_map() -> bool:
     return hasattr(robot, "set_mode")
 
 
+def _recheck_map_soon() -> None:
+    """Nav2 takes a few seconds to bring map_server up. Look again every few
+    seconds until the robot's map can be read, instead of in a minute."""
+    def look() -> None:
+        for _ in range(15):
+            time.sleep(3.0)
+            try:
+                if sites.check_map(refetch=True)["status"] in ("match", "mismatch"):
+                    return
+            except Exception:
+                pass
+    threading.Thread(target=look, daemon=True).start()
+
+
 @mcp.custom_route("/operator/mode", methods=["GET"])
 async def operator_mode(request: Request) -> JSONResponse:
     return JSONResponse(await asyncio.to_thread(mode_status))
@@ -650,6 +676,8 @@ async def operator_set_mode(request: Request) -> JSONResponse:
         await asyncio.to_thread(robot.set_mode, mode, sites.folder.name)
     except (ValueError, RuntimeError) as e:
         return _error(str(e))
+    if mode == "navigation":
+        _recheck_map_soon()
     return JSONResponse(await asyncio.to_thread(mode_status))
 
 
@@ -708,6 +736,7 @@ async def operator_save_map(request: Request) -> JSONResponse:
         await asyncio.to_thread(robot.set_mode, "navigation", target.name)
     except (ValueError, RuntimeError) as e:
         return _error(t("op.save_failed", why=str(e)))
+    _recheck_map_soon()
     print(f"Mapped and saved {name!r} in {target}")
     return JSONResponse({"site": target.name, "mode": await asyncio.to_thread(mode_status)})
 

@@ -72,7 +72,18 @@ LOCAL = {"127.0.0.1", "::1", "localhost"}
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await agent.start()
+    # On the robot the panel may start before the server is up: wait for it
+    # rather than fail and leave a frightening traceback in the log.
+    for attempt in range(60):
+        try:
+            await agent.start()
+            break
+        except httpx.HTTPError:
+            if attempt == 0:
+                print("Waiting for the robot server at 127.0.0.1:8000 ...", flush=True)
+            await asyncio.sleep(2.0)
+    else:
+        await agent.start()
     await sync_language()
     print(f"Connected to {agent.mcp.server_info.get('name')} "
           f"with {len(agent.tools)} tools")

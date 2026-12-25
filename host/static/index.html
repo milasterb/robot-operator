@@ -514,6 +514,7 @@ const I18N = {
     m_pose: "Where is the robot?", m_idle: "Stop mapping", m_retry: "Try again",
     mode_idle: "ready", mode_mapping: "mapping: drive it round the room", mode_navigation: "navigating",
     mode_unknown: "robot not answering", mapping_new: "new map (mapping)",
+    st_mapping: "mapping", st_ready: "ready",
     starting: "starting {0}", failed: "failed: {0}",
     drive_hint: "Hold to drive: W A S D, Q E to turn. Drive slowly, and come back to where you started so the map closes.",
     drive_blocked: "Something is in the way: the robot will not drive that way.",
@@ -577,6 +578,7 @@ const I18N = {
     m_pose: "Kde robot stojí?", m_idle: "Ukončit mapování", m_retry: "Zkusit znovu",
     mode_idle: "připraven", mode_mapping: "mapuje: projeď s ním místnost", mode_navigation: "naviguje",
     mode_unknown: "robot neodpovídá", mapping_new: "nová mapa (mapuje se)",
+    st_mapping: "mapuje", st_ready: "připraven",
     starting: "spouštím {0}", failed: "selhalo: {0}",
     drive_hint: "Drž a jeď: W A S D, otáčení Q E. Jeď pomalu a vrať se na místo, kde jsi začal, ať se mapa uzavře.",
     drive_blocked: "Něco stojí v cestě: tím směrem robot nepojede.",
@@ -980,8 +982,8 @@ const HIT = 10;                 // pixels: how close a click must be to grab som
 
 // While mapping, the old map's places and fences are in another map's
 // coordinates: showing them over the new one would only mislead.
-function shownPlaces() { return mappingNow() ? [] : editing ? draft.places : (scene ? scene.places : []); }
-function shownZones()  { return mappingNow() ? [] : editing ? draft.zones  : (scene ? scene.zones || [] : []); }
+function shownPlaces() { return mappingNow() ? [] : editing && draft ? draft.places : (scene ? scene.places : []); }
+function shownZones()  { return mappingNow() ? [] : editing && draft ? draft.zones  : (scene ? scene.zones || [] : []); }
 
 const world = (mx, my) => ({ x: (mx - T.ox) / T.s, y: (T.oy - my) / T.s });
 const near = (p, mx, my) => { const [a, b] = px(p); return Math.hypot(a - mx, b - my) <= HIT; };
@@ -1016,12 +1018,15 @@ function setTool(t) {
 
 function startEditing() {
   if (!siteData) return;
-  editing = true;
-  setMeasuring(false);
+  // The draft first: setMeasuring redraws, and a redraw in edit mode with
+  // no draft yet threw, left the editor half open and every later refresh
+  // failing (the robot's light went red although the robot was fine).
   draft = {
     places: siteData.places.map(p => ({ name: p.name, x: p.x, y: p.y, charger: !!p.charger })),
     zones: siteData.zones.map(z => ({ name: z.name, polygon: z.polygon.map(([x, y]) => ({ x, y })) })),
   };
+  editing = true;
+  setMeasuring(false);
   $("editbar").classList.remove("hidden");
   $("editbtn").classList.add("hidden");
   setTool("move");
@@ -1299,11 +1304,20 @@ fetch("/api/llm").then(r => r.json())
 async function refresh() {
   try {
     const res = await fetch("/api/scene");
+    if (!res.ok) throw new Error("scene " + res.status);
     scene = await res.json();
     $("led-robot").className = "led on";
+  } catch (e) {
+    // Only this means the robot is out of reach.
+    $("led-robot").className = "led off";
+    return;
+  }
+  try {
     // The operator changed the map or its fences: fetch the new site.
     if (scene.site && scene.site.revision !== siteRevision && !editing) await loadSite();
-    showMapCheck(scene.site && scene.site.map_check);
+    // The robot's map can only be checked while Nav2 runs it.
+    const navigating = !scene.mode || scene.mode.mode === "navigation";
+    showMapCheck(navigating ? scene.site && scene.site.map_check : null);
     // Someone switched the language or started a new chat, maybe in
     // another tab: the robot has forgotten the conversation, so do we.
     if (scene.lang && scene.lang !== LANG) applyLang(scene.lang);
@@ -1318,8 +1332,11 @@ async function refresh() {
     volt.className = "v" + (v < 10.8 ? " bad" : v < 11.4 ? " warn" : "");
 
     $("pos").textContent = fmt(scene.robot.x, 1) + (LANG === "cs" ? "; " : ", ") + fmt(scene.robot.y, 1);
-    $("state").textContent = !scene.robot.localized ? L("lost")
-      : scene.robot.moving ? L("driving") : L("stopped");
+    // "Lost" only means something while navigating: in the other modes
+    // nothing is meant to know where the robot is on a saved map.
+    const m = scene.mode && scene.mode.mode;
+    $("state").textContent = m === "mapping" ? L("st_mapping") : m === "idle" ? L("st_ready")
+      : !scene.robot.localized ? L("lost") : scene.robot.moving ? L("driving") : L("stopped");
 
     showSim(scene.sim);
     showMode(scene.mode);
@@ -1329,7 +1346,7 @@ async function refresh() {
     fit();
     draw();
   } catch (e) {
-    $("led-robot").className = "led off";
+    console.error("panel:", e);     // a drawing bug, not a lost robot
   }
 }
 addEventListener("resize", () => { fit(); draw(); });
