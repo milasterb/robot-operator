@@ -44,10 +44,10 @@ def test_it_will_not_drive_into_a_wall_ahead():
 
 
 def test_it_may_back_away_from_that_wall_and_turn_in_place():
-    vx, _, _, blocked = guard(-0.15, 0, 0, wall(0, 0.25), RADIUS)
-    assert vx == -0.15 and not blocked
-    _, _, wz, blocked = guard(0, 0, 0.8, wall(0, 0.05), RADIUS)
-    assert wz == 0.8 and not blocked
+    vx, _, _, blocked = guard(-0.10, 0, 0, wall(0, 0.25), RADIUS)
+    assert vx == -0.10 and not blocked
+    _, _, wz, blocked = guard(0, 0, 0.3, wall(0, 0.05), RADIUS)
+    assert wz == 0.3 and not blocked
 
 
 def test_strafing_checks_the_side_it_moves_to():
@@ -291,7 +291,7 @@ def test_mapping_a_room_through_the_server(tmp_path, monkeypatch):
         # the model cannot send the robot anywhere while it maps
         assert server.propose_move("kuchyň") == server.t("tool.not_navigating")
         status, out = call(server.operator_teleop, {"vx": 0.15})
-        assert status == 200 and out["vx"] == pytest.approx(0.15)
+        assert status == 200 and out["vx"] == pytest.approx(0.12)   # capped
         time.sleep(0.6)
         status, out = call(server.operator_save_map, {"name": "Nový byt"})
         assert status == 200, out

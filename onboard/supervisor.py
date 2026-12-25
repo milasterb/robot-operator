@@ -69,8 +69,11 @@ MODES = ("idle", "mapping", "navigation")
 
 # Hand driving, in the robot's own frame (x forward, y left).
 TELEOP_LIFETIME = 0.3          # seconds a command is good for
-TELEOP_MAX_SPEED = 0.15        # m/s, either axis and combined
-TELEOP_MAX_TURN = 0.8          # rad/s
+# Slow on purpose: gmapping with an RPLIDAR A1 (about 7 scans a second) and
+# mecanum wheels, which slip most when turning, smears the map at speed.
+# robot.json's "teleop" can change both.
+TELEOP_MAX_SPEED = 0.12        # m/s, either axis and combined
+TELEOP_MAX_TURN = 0.35         # rad/s, about 20 degrees a second
 STOP_MARGIN = 0.12             # metres of free space kept in front of the body
 LOOK_AHEAD = 0.5               # seconds of travel added to the margin
 SECTOR = math.radians(35)      # half-width of the cone checked in the direction of travel
@@ -81,19 +84,20 @@ SECTOR = math.radians(35)      # half-width of the cone checked in the direction
 # shared with the simulated robot so both follow exactly the same rule.
 # --------------------------------------------------------------------------- #
 
-def guard(vx: float, vy: float, wz: float, ranges, radius: float):
+def guard(vx: float, vy: float, wz: float, ranges, radius: float,
+          max_speed: float = TELEOP_MAX_SPEED, max_turn: float = TELEOP_MAX_TURN):
     """(vx, vy, wz, blocked) after the speed caps and the obstacle check.
 
     ranges: iterable of (angle in the robot's frame, distance) from the
     lidar; angle 0 is straight ahead, positive to the left.
     """
-    vx = max(-TELEOP_MAX_SPEED, min(TELEOP_MAX_SPEED, float(vx)))
-    vy = max(-TELEOP_MAX_SPEED, min(TELEOP_MAX_SPEED, float(vy)))
-    wz = max(-TELEOP_MAX_TURN, min(TELEOP_MAX_TURN, float(wz)))
+    vx = max(-max_speed, min(max_speed, float(vx)))
+    vy = max(-max_speed, min(max_speed, float(vy)))
+    wz = max(-max_turn, min(max_turn, float(wz)))
     speed = math.hypot(vx, vy)
-    if speed > TELEOP_MAX_SPEED:
-        vx, vy = vx / speed * TELEOP_MAX_SPEED, vy / speed * TELEOP_MAX_SPEED
-        speed = TELEOP_MAX_SPEED
+    if speed > max_speed:
+        vx, vy = vx / speed * max_speed, vy / speed * max_speed
+        speed = max_speed
     if speed < 1e-6:
         return vx, vy, wz, False       # turning on the spot: the round body sweeps nothing new
     heading = math.atan2(vy, vx)
@@ -293,9 +297,11 @@ class RosLink:
     """Everything that needs rclpy. Missing rclpy (tests, a laptop) is fine:
     the programs part still works, these parts report themselves absent."""
 
-    def __init__(self, scan_offset_deg: float = 0.0, radius: float = 0.12) -> None:
+    def __init__(self, scan_offset_deg: float = 0.0, radius: float = 0.12,
+                 max_speed: float = TELEOP_MAX_SPEED, max_turn: float = TELEOP_MAX_TURN) -> None:
         self.available = False
         self.radius = radius
+        self.limits = (max_speed, max_turn)
         self.scan_offset = math.radians(scan_offset_deg)
         self._scan = None
         self._map = None
@@ -360,7 +366,7 @@ class RosLink:
         if ranges is None:
             # No lidar, no hand driving: refusing is the only safe answer.
             return {"vx": 0.0, "vy": 0.0, "wz": 0.0, "blocked": True, "reason": "no lidar"}
-        gx, gy, gw, blocked = guard(vx, vy, wz, ranges, self.radius)
+        gx, gy, gw, blocked = guard(vx, vy, wz, ranges, self.radius, *self.limits)
         with self._lock:
             self._cmd = (gx, gy, gw)
             self._cmd_until = time.monotonic() + TELEOP_LIFETIME
@@ -389,7 +395,7 @@ class RosLink:
                 return
         if live and any(cmd[:2]):
             ranges = self.ranges() or []
-            cmd = guard(*cmd, ranges, self.radius)[:3]
+            cmd = guard(*cmd, ranges, self.radius, *self.limits)[:3]
         msg = self._Twist()
         msg.linear.x, msg.linear.y, msg.angular.z = cmd
         self._cmd_pub.publish(msg)
@@ -448,8 +454,11 @@ def encode_grid(width: int, height: int, resolution: float, origin, data) -> dic
 class Supervisor:
     def __init__(self, config: dict) -> None:
         self.programs = Programs(config)
+        teleop = config.get("teleop", {})
         self.ros = RosLink(float(config.get("scan_offset_deg", 0)),
-                           float(config.get("robot_radius", 0.12)))
+                           float(config.get("robot_radius", 0.12)),
+                           float(teleop.get("max_speed", TELEOP_MAX_SPEED)),
+                           float(teleop.get("max_turn", TELEOP_MAX_TURN)))
 
     def save_map(self, name: str) -> dict:
         """map_saver_cli writes <maps_dir>/<name>.yaml and .pgm; both come back."""
@@ -472,7 +481,8 @@ class Supervisor:
         p, ros = self.programs, self.ros
         if method == "GET" and path == "/status":
             return 200, {**p.status(), "ros": ros.available,
-                         "lidar": ros.available and ros.ranges() is not None}
+                         "lidar": ros.available and ros.ranges() is not None,
+                         "teleop": {"max_speed": ros.limits[0], "max_turn": ros.limits[1]}}
         if method == "GET" and path == "/map":
             grid = ros.live_map() if ros.available else None
             return (200, grid) if grid else (404, {"error": "no map yet"})

@@ -10,6 +10,7 @@
     "together, so it is the only bringup here: two drivers on one serial port fight.",
     "scan_offset_deg: if the lidar's zero points backwards, set 180.",
     "robot_radius: half the X3's width, metres, for the hand-driving guard.",
+    "teleop: hand-driving limits while mapping, m/s and rad/s. Slow turns make clean maps.",
     "bind: where the supervisor and rosbridge listen. install.sh sets it for you",
     "(SUPERVISOR_BIND): 127.0.0.1 with the server on the robot, 0.0.0.0 without."
   ],
@@ -21,6 +22,7 @@
   "stagger": 3.0,
   "scan_offset_deg": 0,
   "robot_radius": 0.12,
+  "teleop": {"max_speed": 0.12, "max_turn": 0.35},
   "base": [
     {
       "name": "bringup",

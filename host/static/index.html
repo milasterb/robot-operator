@@ -419,7 +419,7 @@ select.mini option { background: var(--panel); color: var(--text); }
           <button data-d="q" title="Q">&#x27F2;</button><button data-d="w" title="W">&#x25B2;</button><button data-d="e" title="E">&#x27F3;</button>
           <button data-d="a" title="A">&#x25C0;</button><button data-d="s" title="S">&#x25BC;</button><button data-d="d" title="D">&#x25B6;</button>
         </div>
-        <div id="drivehint" data-i18n="drive_hint">Hold to drive: W A S D, Q E to turn. Drive slowly, and come back to where you started so the map closes.</div>
+        <div id="drivehint" data-i18n="drive_hint">Hold to drive: W A S D, Q E to turn. Turn slowly, stop now and then, and come back to where you started so the map closes.</div>
       </div>
       <div id="posebar" class="hidden">
         <span id="posetext" data-i18n="pose_text">Put the robot on the arrow, facing the way it points. Or click where it stands and drag the way it faces.</span>
@@ -516,7 +516,7 @@ const I18N = {
     mode_unknown: "robot not answering", mapping_new: "new map (mapping)",
     st_mapping: "mapping", st_ready: "ready",
     starting: "starting {0}", failed: "failed: {0}",
-    drive_hint: "Hold to drive: W A S D, Q E to turn. Drive slowly, and come back to where you started so the map closes.",
+    drive_hint: "Hold to drive: W A S D, Q E to turn. Turn slowly, stop now and then, and come back to where you started so the map closes.",
     drive_blocked: "Something is in the way: the robot will not drive that way.",
     map_name: "Name of the new map (for example: classroom 12):", map_saved: "Map “{0}” saved. Now show where the robot is standing.",
     pose_text: "Put the robot on the arrow, facing the way it points. Or click where it stands and drag the way it faces.",
@@ -580,7 +580,7 @@ const I18N = {
     mode_unknown: "robot neodpovídá", mapping_new: "nová mapa (mapuje se)",
     st_mapping: "mapuje", st_ready: "připraven",
     starting: "spouštím {0}", failed: "selhalo: {0}",
-    drive_hint: "Drž a jeď: W A S D, otáčení Q E. Jeď pomalu a vrať se na místo, kde jsi začal, ať se mapa uzavře.",
+    drive_hint: "Drž a jeď: W A S D, otáčení Q E. Otáčej pomalu, občas zastav a vrať se na místo, kde jsi začal, ať se mapa uzavře.",
     drive_blocked: "Něco stojí v cestě: tím směrem robot nepojede.",
     map_name: "Název nové mapy (třeba: učebna 12):", map_saved: "Mapa „{0}“ je uložená. Teď ukaž, kde robot stojí.",
     pose_text: "Postav robota na šipku, čelem tam, kam ukazuje. Nebo klikni, kde stojí, a táhni směrem, kam se dívá.",
@@ -1470,7 +1470,8 @@ let driveTimer = null;
 function driving() {
   let vx = 0, vy = 0, wz = 0;
   held.forEach(k => { vx += DRIVE[k][0]; vy += DRIVE[k][1]; wz += DRIVE[k][2]; });
-  return { vx: vx * 0.15, vy: vy * 0.15, wz: wz * 0.8 };
+  const lim = (MODE && MODE.teleop) || { max_speed: 0.12, max_turn: 0.35 };
+  return { vx: vx * lim.max_speed, vy: vy * lim.max_speed, wz: wz * lim.max_turn };
 }
 async function sendDrive() {
   if (!held.size || !mappingNow()) return;

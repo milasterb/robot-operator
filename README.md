@@ -487,7 +487,7 @@ in the browser:
 - only while a key or button is held, and each command lives 0.3 s: let go,
   close the tab or lose the Wi-Fi, and the robot sends itself zero (many
   drivers keep the last speed they were given, so silence would not do);
-- at most 0.15 m/s and 0.8 rad/s;
+- at most 0.12 m/s and 0.35 rad/s (`teleop` in `onboard/robot.json`): slow turns make clean maps with an A1 lidar and mecanum wheels;
 - the lidar blocks driving towards anything closer than the robot's radius
   plus 12 cm plus half a second of travel. Backing away and turning on the
   spot stay allowed. The simulation uses the very same function.

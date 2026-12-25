@@ -39,7 +39,7 @@ from collections import deque
 
 from gate.types import MoveProposal, Point, Pose, RobotState
 from layout.plan import clearance_map, plan_route
-from onboard.supervisor import TELEOP_LIFETIME, guard
+from onboard.supervisor import TELEOP_LIFETIME, TELEOP_MAX_SPEED, TELEOP_MAX_TURN, guard
 from robot.lights import Level as LightLevel
 
 TICK = 0.05                 # seconds of real time between updates
@@ -222,6 +222,7 @@ class SimRobot:
                 "simulated": True,
                 "lidar": True,
                 "programs": [],
+                "teleop": {"max_speed": TELEOP_MAX_SPEED, "max_turn": TELEOP_MAX_TURN},
                 "start": {"x": round(start.x, 3), "y": round(start.y, 3),
                           "yaw": round(start.yaw, 3)},
             }
