@@ -10,3 +10,5 @@ __pycache__/
 
 # when each fence was moved, kept per installation
 sites/*/changes.log
+# scenario tables from tools/run_scenarios.py
+results/
