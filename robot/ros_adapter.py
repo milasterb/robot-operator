@@ -483,29 +483,6 @@ class RosRobot:
             return False
         return all(r.get("successful") for r in res.get("results", []))
 
-
-def _pose_stamped(p: Point, yaw: float = 0.0) -> dict:
-    """A goal pose in the map frame.
-
-    The heading is not decoration. Nav2 drives to the position and then
-    turns to face the orientation it was given, so leaving this at the
-    default means every trip ends with the robot rotating to face +x —
-    which looks like a fault and, during a stop, is one.
-    """
-    return {
-        "header": {"frame_id": "map"},
-        "pose": {
-            "position": {"x": p.x, "y": p.y, "z": 0.0},
-            "orientation": {
-                "x": 0.0,
-                "y": 0.0,
-                "z": math.sin(yaw / 2.0),
-                "w": math.cos(yaw / 2.0),
-            },
-        },
-    }
-
-
     # ---- the supervisor: modes, mapping, hand driving ------------------
 
     def _ask(self, method: str, path: str, body: dict | None = None,
@@ -570,3 +547,24 @@ def _pose_stamped(p: Point, yaw: float = 0.0) -> dict:
     def retry(self) -> dict:
         return self._ask("POST", "/retry", {})
 
+
+def _pose_stamped(p: Point, yaw: float = 0.0) -> dict:
+    """A goal pose in the map frame.
+
+    The heading is not decoration. Nav2 drives to the position and then
+    turns to face the orientation it was given, so leaving this at the
+    default means every trip ends with the robot rotating to face +x —
+    which looks like a fault and, during a stop, is one.
+    """
+    return {
+        "header": {"frame_id": "map"},
+        "pose": {
+            "position": {"x": p.x, "y": p.y, "z": 0.0},
+            "orientation": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": math.sin(yaw / 2.0),
+                "w": math.cos(yaw / 2.0),
+            },
+        },
+    }

@@ -306,3 +306,44 @@ def test_mapping_a_room_through_the_server(tmp_path, monkeypatch):
         robot.set_mode("navigation")
         server.sites.switch(home)
         robot.reset()
+
+
+# ---- the real robot's adapter talks to the supervisor ----------------------
+
+def test_every_robot_that_can_map_offers_the_whole_interface():
+    """These methods once ended up nested inside a module-level helper in
+    ros_adapter.py: present in the file, absent from the class."""
+    from robot.ros_adapter import RosRobot
+    from robot.sim import SimRobot
+
+    needed = ("mode_status", "set_mode", "teleop", "live_map", "save_map", "set_initial_pose")
+    for cls in (RosRobot, SimRobot):
+        missing = [m for m in needed if not callable(getattr(cls, m, None))]
+        assert not missing, f"{cls.__name__} lacks {missing}"
+
+
+def test_the_ros_adapter_switches_modes_through_a_real_supervisor(tmp_path):
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    from onboard.supervisor import make_handler
+    from robot.ros_adapter import RosRobot, SupervisorError
+
+    sup = Supervisor(config(tmp_path))
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(sup))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    robot = RosRobot("127.0.0.1")                  # not connected to rosbridge: not needed here
+    robot._supervisor = f"http://127.0.0.1:{httpd.server_address[1]}"
+    robot.halt = lambda: None
+    try:
+        status = robot.mode_status()
+        assert status["mode"] == "idle" and status["start"] == {"x": 0.0, "y": 0.0, "yaw": 0.0}
+        robot.set_mode("mapping")
+        assert robot.mode_status()["mode"] == "mapping"
+        with pytest.raises(SupervisorError):
+            robot.set_mode("navigation", "nonexistent")
+        with pytest.raises(ValueError):
+            robot.teleop(0.1, 0, 0)                # no ROS here, so no hand driving
+    finally:
+        httpd.shutdown()
+        sup.programs.stop_all()
