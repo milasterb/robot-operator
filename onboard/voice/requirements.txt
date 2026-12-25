@@ -1,0 +1,10 @@
+# On the Raspberry Pi, outside Docker:
+#   sudo apt install libportaudio2 libusb-1.0-0
+#   python3 -m venv ~/voice && ~/voice/bin/pip install -r onboard/voice/requirements.txt
+numpy
+sounddevice
+openwakeword
+onnxruntime
+vosk
+pyusb            # for Seeed's xvf_host.py (direction, ring light)
+python-dotenv

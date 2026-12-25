@@ -196,6 +196,18 @@ def check_obstacle(
     return None
 
 
+# The rules that still mean something once the robot is under way. Battery
+# and clearance were judged when the trip was agreed, and a door frame
+# passing close by is not an obstacle to stop for; but a route that has
+# been re-planned over a forbidden zone, a pose nobody can vouch for, or
+# telemetry that has stopped arriving all are.
+WATCH_RULES = [
+    "check_state_age",
+    "check_localization",
+    "check_map",
+    "check_zones",
+]
+
 RULES = [
     check_state_age,
     check_localization,
@@ -206,3 +218,4 @@ RULES = [
     check_clearance,
     check_obstacle,
 ]
+WATCH_RULES = [globals()[name] for name in WATCH_RULES]

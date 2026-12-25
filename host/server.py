@@ -1,17 +1,23 @@
 from __future__ import annotations
 
+import asyncio
+import base64
 import json
+import os
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-from i18n import SUPPORTED, language, set_language
+from i18n import SUPPORTED, language, set_language, t
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .agent import Agent
 from .mcp_client import MCPClient
+from .turns import Turns, spoken
+from .voice import Ears, Mouth, read_wav
 
 MCP_URL = "http://127.0.0.1:8000/mcp"
 # The operator's own routes on the same server: the map and its fences.
@@ -21,6 +27,40 @@ STATIC = Path(__file__).parent / "static"
 
 mcp = MCPClient(MCP_URL)
 agent = Agent(mcp)
+
+# Every open panel. What the robot hears and says is shown in all of them.
+clients: set[WebSocket] = set()
+_running: set[asyncio.Task] = set()   # turns started from a panel, kept alive
+
+
+async def broadcast(event: dict) -> None:
+    for socket in list(clients):
+        try:
+            await socket.send_json(event)
+        except Exception:
+            clients.discard(socket)
+
+
+async def operator_call(action: str, body: dict) -> dict:
+    """Confirm, cancel or stop, straight at the robot server. Never the model."""
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as http:
+            res = await http.post(f"{OPERATOR_URL}/{action}", json=body)
+        out = res.json()
+    except (httpx.HTTPError, ValueError):
+        return {"text": t("voice.not_understood"), "level": "STOP"}
+    if "text" not in out:
+        return {"text": out.get("error", ""), "level": "STOP"}
+    return out
+
+
+turns = Turns(agent, operator_call, broadcast)
+ears = Ears()
+mouth = Mouth()
+# Shared secret for the robot's microphone, if set: the voice routes then
+# need the header X-Voice-Key. The host has to listen on the network for the
+# robot to reach it, so on any network you do not trust, set this.
+VOICE_KEY = os.environ.get("VOICE_KEY", "")
 
 
 @asynccontextmanager
@@ -96,6 +136,17 @@ async def operator(path: str, request: Request) -> Response:
             content=await request.body(),
             headers={"content-type": request.headers.get("content-type", "application/json")},
         )
+    if request.method == "POST" and path in ("confirm", "cancel", "stop"):
+        # A button in one panel: the pending trip is gone, and every panel
+        # (and the log) should hear what happened.
+        turns.dialog.clear()
+        try:
+            out = res.json()
+        except ValueError:
+            out = {}
+        await broadcast({"type": "operator", "action": path, "source": "panel",
+                         "text": out.get("text") or out.get("error", ""),
+                         "level": out.get("level", "STOP")})
     return Response(res.content, status_code=res.status_code,
                     media_type=res.headers.get("content-type"),
                     headers={"Cache-Control": "no-store"})
@@ -111,21 +162,93 @@ async def llm() -> dict:
 @app.websocket("/ws")
 async def ws(socket: WebSocket) -> None:
     await socket.accept()
+    clients.add(socket)
     try:
         while True:
             text = (await socket.receive_text()).strip()
             if not text:
                 continue
-            await socket.send_json({"type": "heard", "text": text})
             await sync_language()
-            try:
-                async for event in agent.say(text):
-                    await socket.send_json(event)
-            except Exception as e:  # keep the panel alive on a bad turn
-                await socket.send_json({"type": "error", "text": str(e)})
-            await socket.send_json({"type": "done"})
+            # Not awaited inline: a "stop" typed while the model is still
+            # thinking must not wait behind it.
+            task = asyncio.create_task(turns.run(text, "panel"))
+            _running.add(task)
+            task.add_done_callback(_running.discard)
     except WebSocketDisconnect:
         pass
+    finally:
+        clients.discard(socket)
+
+
+# ---- the robot's own microphone (onboard/voice) ----------------------------
+
+_places_hint = {"at": 0.0, "text": ""}
+
+
+async def places_hint() -> str:
+    """Place names for the speech recogniser, so "koupelna" is spelled the
+    way the map spells it. Refreshed at most once a minute."""
+    if time.monotonic() - _places_hint["at"] > 60:
+        try:
+            scene = json.loads(await mcp.call_tool("get_scene", {}))
+            names = ", ".join(p["name"] for p in scene.get("places", []))
+            _places_hint["text"] = (("Místa: " if language() == "cs" else "Places: ")
+                                    + names + ".") if names else ""
+        except Exception:
+            pass
+        _places_hint["at"] = time.monotonic()
+    return _places_hint["text"]
+
+
+def _voice_allowed(request: Request) -> bool:
+    return not VOICE_KEY or request.headers.get("x-voice-key") == VOICE_KEY
+
+
+async def _answer(heard: str, events: list[dict]) -> dict:
+    words = spoken(events)
+    audio = await asyncio.to_thread(mouth.wav, " ".join(words), language())
+    return {"heard": heard, "say": words,
+            "audio": base64.b64encode(audio).decode() if audio else None}
+
+
+@app.get("/api/voice")
+async def voice_status() -> dict:
+    """What the robot's voice client checks when it starts."""
+    return {"stt": ears.available, "stt_problem": ears.problem,
+            "tts": mouth.available(language()), "lang": await sync_language(),
+            "key_required": bool(VOICE_KEY)}
+
+
+@app.post("/api/voice/utterance")
+async def voice_utterance(request: Request, doa: float | None = None) -> Response:
+    """One sentence said after the wake word: WAV in, answer (and its
+    audio) out. doa is the direction it came from, in degrees."""
+    if not _voice_allowed(request):
+        return JSONResponse({"error": "X-Voice-Key"}, status_code=401)
+    if not ears.available:
+        return JSONResponse({"error": t("voice.no_stt", why=ears.problem)}, status_code=503)
+    try:
+        samples = read_wav(await request.body())
+    except ValueError:
+        return JSONResponse({"error": t("voice.bad_audio")}, status_code=400)
+
+    await sync_language()
+    text = await asyncio.to_thread(ears.transcribe, samples, language(), await places_hint())
+    if not text:
+        return JSONResponse(await _answer("", [{"type": "say",
+                                                "text": t("voice.not_understood")}]))
+    events = await turns.run(text, "robot", doa)
+    return JSONResponse(await _answer(text, events))
+
+
+@app.post("/api/voice/stop")
+async def voice_stop(request: Request) -> Response:
+    """The robot heard its stop word. No wake word needed, no model asked."""
+    if not _voice_allowed(request):
+        return JSONResponse({"error": "X-Voice-Key"}, status_code=401)
+    await broadcast({"type": "heard", "text": "stop", "source": "robot"})
+    events = await turns.stop(source="robot")
+    return JSONResponse(await _answer("stop", events))
 
 
 @app.get("/")

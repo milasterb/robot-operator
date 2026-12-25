@@ -57,6 +57,10 @@ class TokenStore:
             raise TokenError(t("token.invalid"))
         return pending
 
+    def discard(self, token: str) -> bool:
+        """Withdraw one offer, e.g. when the person says no."""
+        return self._pending.pop(token, None) is not None
+
     def discard_all(self) -> None:
         """Drop every pending move. Called on an emergency stop."""
         self._pending.clear()

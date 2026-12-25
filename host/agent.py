@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from i18n import language, t
 
+from .dialog import split_token
 from .llm import Backend, from_env
 from .mcp_client import MCPClient, Tool
 
@@ -12,10 +13,11 @@ SYSTEM_PROMPTS = {
 loud, so keep every reply to one or two short sentences with no lists, no \
 markdown and no numbers read out digit by digit.
 
-You never move the robot yourself. To go somewhere you call propose_move, \
-read the answer out loud including any warning, and wait for the person to \
-agree. Only then do you call confirm_move with the token from that answer. \
-Never invent a token and never call confirm_move without proposing first.
+You never move the robot yourself, and you cannot agree to a trip either. \
+To go somewhere you call propose_move and say what it offers, including any \
+warning. The trip's token is kept from you on purpose. The person confirms the trip in the \
+panel, with the Confirm button or by saying yes to it; until then nothing \
+moves, so never say that the robot is on its way.
 
 Pass places to propose_move by the exact name list_places gives, even when \
 the person says it differently.
@@ -29,10 +31,10 @@ If the person says stop, call stop immediately without asking anything.""",
 má jednu nebo dvě krátké věty, bez seznamů, bez markdownu a bez čísel \
 předčítaných po číslicích. Odpovídej vždy česky.
 
-Robotem nikdy nepohneš sám. Když má někam jet, zavoláš propose_move, \
-přečteš odpověď nahlas i s případným varováním a počkáš, až člověk souhlasí. \
-Teprve potom zavoláš confirm_move s tokenem z té odpovědi. Token si nikdy \
-nevymýšlej a confirm_move nikdy nevolej bez předchozího propose_move.
+Robotem nikdy nepohneš sám a jízdu ani nemůžeš schválit. Když má někam jet, \
+zavoláš propose_move a řekneš, co nabízí, i s případným varováním. Token \
+jízdy před tebou záměrně skrýváme. Jízdu potvrdí člověk v panelu, tlačítkem Potvrdit nebo \
+slovem „ano“; do té doby se nic nehne, takže nikdy netvrď, že robot už jede.
 
 Místa předávej do propose_move přesně pod názvem, který vrací list_places, \
 i když je člověk řekne v jiném tvaru (například „do kuchyně“ je místo \
@@ -85,8 +87,12 @@ class Agent:
             for call in reply.calls:
                 yield {"type": "tool_call", "name": call.name, "arguments": call.arguments}
                 output = await self.mcp.call_tool(call.name, call.arguments)
-                yield {"type": "tool_result", "name": call.name, "text": output}
-                results.append((call, output))
+                # The panel gets the whole result (its Confirm button needs
+                # the token); the model gets it with the token cut out.
+                token, for_model = split_token(output)
+                yield {"type": "tool_result", "name": call.name, "text": output,
+                       "token": token}
+                results.append((call, for_model))
             self.llm.add_results(results)
 
         yield {"type": "say", "text": t("agent.stuck")}

@@ -123,6 +123,12 @@ class RosRobot:
         roslibpy.Topic(self.ros, "/gate/plan_result", "nav_msgs/Path").subscribe(
             self._on_plan
         )
+        # Under way, Nav2 re-plans round whatever turns up and publishes each
+        # new route on /plan. That is the route still ahead, and the server's
+        # trip watch checks it against the forbidden zones Nav2 knows nothing of.
+        roslibpy.Topic(
+            self.ros, "/plan", "nav_msgs/Path", throttle_rate=200, queue_length=1,
+        ).subscribe(self._on_nav_plan)
 
         # The light bar needs a patched Yahboom driver; see
         # patches/Mcnamu_driver_X3.patch. Without it /gate_light has no
@@ -256,6 +262,15 @@ class RosRobot:
             self._plan_path = points
         self._plan_done.set()
 
+    def _on_nav_plan(self, msg: dict) -> None:
+        points = [
+            Point(p["pose"]["position"]["x"], p["pose"]["position"]["y"])
+            for p in msg.get("poses", [])
+        ]
+        with self._lock:
+            if self._goal_outstanding and points:
+                self._current_path = points
+
     def plan(self, goal: Point, goal_name: str | None) -> MoveProposal:
         """Ask Nav2 for a route, via the onboard relay. Does not move."""
         self._plan_done.clear()
@@ -281,10 +296,12 @@ class RosRobot:
         )
 
     def _clearance_along(self, path: list[Point]) -> float:
-        """Narrowest free space on the route.
+        """A stand-in for the narrowest free space on the route.
 
-        Conservative: derived from the closest laser return rather than
-        sampling the costmap, so the gate errs towards stopping.
+        Only used when the site has no map. It is the closest laser return
+        where the robot stands now, doubled — it knows nothing about the
+        route ahead. With a map, server.py measures the route itself
+        (layout/measure.py) and replaces this.
         """
         if not path:
             return float("inf")

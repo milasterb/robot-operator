@@ -1,0 +1,19 @@
+{
+  "name": "Simulovaný byt",
+  "map": "map.yaml",
+  "places": [
+    {"name": "nabíječka", "x": 0.7, "y": 3.4, "charger": true},
+    {"name": "obývák", "x": 1.6, "y": 1.8},
+    {"name": "kuchyň", "x": 8.0, "y": 2.0},
+    {"name": "předsíň", "x": 7.8, "y": 6.0},
+    {"name": "koupelna", "x": 5.25, "y": 6.1},
+    {"name": "ložnice", "x": 2.0, "y": 6.0},
+    {"name": "vstupní dveře", "x": 9.55, "y": 6.1}
+  ],
+  "zones": [
+    {"name": "schodiště", "kind": "forbidden",
+     "polygon": [[0.0, 4.1], [1.9, 4.1], [1.9, 5.0], [0.0, 5.0]]},
+    {"name": "kabely u televize", "kind": "forbidden",
+     "polygon": [[3.0, 0.0], [4.2, 0.0], [4.2, 0.8], [3.0, 0.8]]}
+  ]
+}

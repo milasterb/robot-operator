@@ -4,7 +4,9 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
-from .rules import RULES, GateConfig
+from i18n import t
+
+from .rules import RULES, WATCH_RULES, GateConfig
 from .types import Level, MoveProposal, RobotState, Verdict
 
 
@@ -44,12 +46,35 @@ class Gate:
         ]
 
         if not verdicts:
-            return Verdict(Level.ALLOW, ["The route is clear."], 1.0)
+            return Verdict(Level.ALLOW, [t("gate.clear")], 1.0)
 
         level = max(v.level for v in verdicts)
         reasons = [r for v in verdicts if v.level == level for r in v.reasons]
         speed = min(v.speed_factor for v in verdicts)
         return Verdict(level, reasons, speed)
+
+    def watch(
+        self,
+        state: RobotState,
+        remaining: MoveProposal,
+        now: float | None = None,
+    ) -> Verdict | None:
+        """Re-check a trip already under way. A STOP verdict, or None.
+
+        `remaining` is the route still ahead, starting at the robot. The
+        planner on the robot may have changed it since the trip was agreed
+        — Nav2 re-plans round anything that turns up — and it knows nothing
+        of forbidden zones. Like evaluate(), this changes nothing.
+        """
+        now = time.monotonic() if now is None else now
+        stops = [
+            v for rule in WATCH_RULES
+            if (v := rule(state, remaining, self.config, now, self._previous))
+            is not None and v.level is Level.STOP
+        ]
+        if not stops:
+            return None
+        return Verdict(Level.STOP, [r for v in stops for r in v.reasons], 0.0)
 
     def commit(self, verdict: Verdict, proposal: MoveProposal) -> None:
         """Record a verdict that was acted on. Drives hysteresis and the log."""

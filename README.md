@@ -48,21 +48,39 @@ trustworthy for the system to be safe.
 
 ### Nothing moves without a person
 
-Every move is two calls, not one.
+Every move is two steps, and the model can take only the first.
 
-`propose_move` plans a route, runs the gate, and — if the verdict is not STOP —
-issues a **single-use token** that expires in 30 seconds. It changes nothing.
-Its docstring says so, and so does the system prompt, because the model will
-read both.
+`propose_move` is an MCP tool. It plans a route, runs the gate, and — if the
+verdict is not STOP — issues a **single-use token** that expires in 30
+seconds. It changes nothing.
 
-`confirm_move` takes that token and is the only thing in the system that makes
-the robot move. It redeems the token with a `pop`, so replaying it fails. And
-it **runs the gate again** before driving: the world may have changed in the
-seconds between the question and the answer, and a verdict earned a moment ago
-is not a permission that keeps.
+Confirming is **not** an MCP tool. The model has no way to agree to its own
+proposal: a token proves that a trip was proposed and passed the gate, but if
+the model handed it back, nothing would prove a person ever said yes. So the
+confirmation goes from the panel straight to the robot server's operator
+route `/operator/confirm` — the Confirm button, or "yes" said or typed to the
+panel (or to the robot's own microphone, below) while an offer is open. The
+host keeps the token **out of the model's sight**: the tool result the model
+reads has it cut out, only the panel gets it. That route redeems the token with a `pop`, so
+replaying it fails, and it **runs the gate again** before driving: the world
+may have changed in the seconds between the question and the answer, and a
+verdict earned a moment ago is not a permission that keeps.
 
 `stop` is the exception. It is never gated, never confirmed, and it discards
-every outstanding token.
+every outstanding token. The model has it as a tool, and the panel's Stop
+button (or "stop" said to the panel) calls it directly, without the model.
+
+### The gate keeps watching
+
+A trip is judged on the route the planner offered before it started. Under
+way, Nav2 re-plans round anything that turns up, and it knows nothing of
+forbidden zones: a box dropped in the corridor can turn an approved route into
+one across the zone. Telemetry can stop arriving and localisation can be
+lost. So while the robot drives, the server re-checks five times a second
+the route still ahead (`/plan` on the real robot) with the gate's watch rules —
+state age, localisation, map, zones — and stops the robot on the first STOP.
+Battery and clearance were judged when the trip was agreed; a door frame
+passing close by is not a reason to stop.
 
 ---
 
@@ -83,7 +101,7 @@ every outstanding token.
                                   gate         adapter
                             (deterministic)   ┌────┴────┐
                                               ▼         ▼
-                                         FakeRobot   RosRobot
+                                    SimRobot · FakeRobot   RosRobot
                                                         │ rosbridge
                                                         ▼
                                                  ROS 2 · Nav2 · X3
@@ -93,7 +111,7 @@ every outstanding token.
 |---|---|---|
 | Gate | The safety rules. Pure, deterministic, no I/O. | `gate/` |
 | Adapter | Everything the tools need from a robot, behind one `Protocol`. | `robot/` |
-| MCP server | Eight tools over Streamable HTTP, protocol `2025-11-25`. | `server.py` |
+| MCP server | Seven tools over Streamable HTTP, protocol `2025-11-25`, plus operator routes the model cannot reach. | `server.py` |
 | Host | An MCP client, an agent loop with a switchable model, and the operator panel. | `host/` |
 
 The gate never sees the adapter and the adapter never sees the gate. They meet
@@ -172,6 +190,27 @@ That is the kind of limit worth encoding. It is specific to this machine in
 this building, it is the sort of thing an operator knows and a model cannot,
 and the refusal it produces is a technical fact rather than an apology.
 
+### How wide is the way: measured from the map
+
+`check_clearance` needs the narrowest point of the route. With a map, nobody
+types it in: `layout/measure.py` walks the planned route a cell at a time and,
+at each step, measures the free floor across the direction of travel — out to
+the left until the floor ends, out to the right, added up. A doorway half way
+along is what decides, not the space around the robot where it starts. Cells
+nobody surveyed end a measurement like a wall does, a step inside a wall
+counts as no room at all, and the first and last 25 cm are left out, since a
+robot parked against a wall says nothing about the passages ahead.
+
+The other side of the rule is `ROBOT_WIDTH` in `.env` (metres, wheels
+included). It defaults to 0.20; measure the X3 and set it.
+
+**Measure** in the panel shows the same numbers: the size of the surveyed
+space (the smallest rectangle around the floor, at whatever angle the room
+lies in the map) and its floor area, the width of the passage under the
+cursor (the shortest line through it, wall to wall), and a ruler — click two
+points. Lidar returns through an open door or a window make the space look
+bigger than the room; the ruler is the answer to that.
+
 ---
 
 ## The light bar
@@ -214,8 +253,8 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-**Terminal 1 — the MCP server.** Defaults to the in-memory robot, so no
-hardware is needed:
+**Terminal 1 — the MCP server.** Defaults to the simulated robot in the
+simulated flat, so no hardware is needed:
 
 ```bash
 python server.py            # 127.0.0.1:8000
@@ -352,22 +391,108 @@ None of this is an MCP tool. The model cannot list, change or even see the
 editing routes, because it must never be able to move the fences it is kept
 inside.
 
-### The in-memory robot
+### The simulated robot
 
-`FakeRobot` is laid out so that each destination exercises a different path
-through the gate, because a gate that has only ever been seen saying yes has
-not been seen working:
+Without `ROBOT_HOST` the server runs `SimRobot` (`robot/sim.py`) in the
+simulated flat (`sites/sim-byt`, built by `tools/make_sim_map.py`). It takes
+time to get anywhere: routes come from an A* planner on the map that keeps
+half the robot's width off the walls, it drives them at up to 0.30 m/s, the
+lidar reading is the distance to the nearest wall or box, the battery drains
+and sags under load, and a box dropped on its route makes it plan round —
+ignoring zones, as Nav2 does. `SIM_SPEED=10` makes it all ten times faster.
+
+The flat is drawn so that each destination exercises a different rule,
+because a gate that has only ever been seen saying yes has not been seen
+working. The verdicts come from the geometry, measured on the map:
 
 | Say | Verdict | Why |
 |---|---|---|
-| "drive to the kitchen" | ALLOW | 0.55 m doorway |
-| "drive to the living room" | ALLOW | 0.80 m doorway |
-| "drive to the bathroom" | **LIMIT** | 0.26 m doorway — half speed |
-| "drive to the front door" | **STOP** | 0.18 m gap, too narrow to fit |
-| "go to the bedroom" | **STOP** | inside the corridor |
+| "jeď do kuchyně" | ALLOW | 0.80 m doors |
+| "jeď do předsíně" | ALLOW | along the hallway |
+| "jeď do koupelny" | **LIMIT** | 0.25 m bathroom door — half speed |
+| "jeď ke vstupním dveřím" | **STOP** | 0.20 m gap by the shoe rack |
+| "jeď do ložnice" | **STOP** | only through the stairs zone |
 
-Set `robot.voltage = 10.5` to see the battery rules fire, including the
-exception for the charger.
+The panel's **Simulation** box injects faults: battery full, low or flat, a
+box in front of the robot or on its route (or anywhere, by clicking the map),
+lost localisation, telemetry frozen for 5 s, the robot on a different map.
+Drive to the kitchen and drop a box in the passage north of the sofa: the
+planner goes round by the south passage, over the TV cables, and the watch
+stops the robot.
+
+`SIM=0` runs the old in-memory `FakeRobot` instead, which teleports; the unit
+tests use it.
+
+### The robot's own microphone (reSpeaker XVF3800)
+
+The panel's microphone needs someone at the notebook. The robot can also
+listen for itself, through a reSpeaker XVF3800 on its USB port and a speaker
+on the reSpeaker's JST connector:
+
+```
+reSpeaker ── Pi: onboard/voice ───── WAV of one sentence + its direction ──► notebook: host
+             wake word, stop word                                          Whisper → same path as
+             (nothing leaves the Pi                                        the panel → Piper voice
+              before the wake word)  ◄────────── answer (text + WAV) ──────┘
+```
+
+- **Wake word** (openWakeWord, for now the ready-made "hey jarvis"): the robot
+  ignores people talking nearby until it is addressed. A custom word is one
+  `.onnx` file in `WAKE_MODEL`.
+- **Stop word** ("stůj", "stop", "zastav", with Vosk on the Pi): works at any
+  moment **without** the wake word, and cuts off whatever the robot is saying.
+  A false stop just stops the robot, the safe mistake.
+- **Yes, no and stop are recognised on the host** (`host/dialog.py`), the same
+  way for the panel and the robot.
+- **A spoken yes must come from the same direction** as the request that
+  produced the offer: the reSpeaker reports where each sentence came from, and
+  someone across the room saying "yes" does not confirm a trip. If the
+  direction is unknown, the spoken yes is refused and the panel confirms.
+- Everything the robot hears and answers also appears in every open panel.
+
+**On the notebook:**
+
+```bash
+pip install -r requirements-voice.txt
+python -m piper_tts.download_voices cs_CZ-jirka-medium   # older piper: python -m piper.download_voices
+# .env:  PIPER_VOICE_CS=/path/to/cs_CZ-jirka-medium.onnx   STT_MODEL=small (medium = better Czech)
+#        VOICE_KEY=some-long-secret
+uvicorn host.server:app --host 0.0.0.0 --port 8080
+```
+
+`--host 0.0.0.0` lets the robot reach the host, and with it everyone on the
+network reaches the panel too. Use a network you trust, and set `VOICE_KEY`
+so the voice routes at least want the shared secret.
+
+**On the Pi (outside Docker):**
+
+```bash
+sudo apt install libportaudio2 libusb-1.0-0
+python3 -m venv ~/voice && ~/voice/bin/pip install -r onboard/voice/requirements.txt
+~/voice/bin/python -m onboard.voice --list     # is the reSpeaker there?
+~/voice/bin/python -m onboard.voice --test     # loudness of each channel, then a beep
+VOICE_HOST=http://<notebook>:8080 VOICE_KEY=... VOSK_MODEL=~/vosk-model-small-cs-0.4-rhasspy \
+  XVF_HOST=~/reSpeaker_XVF3800_USB_4MIC_ARRAY/python_control/xvf_host.py \
+  ~/voice/bin/python -m onboard.voice
+```
+
+`XVF_HOST` is Seeed's host-control script (direction of arrival, ring light).
+If it needs sudo to reach the device, add a udev rule instead:
+`SUBSYSTEM=="usb", ATTRS{idVendor}=="2886", MODE="0666", GROUP="plugdev"` in
+`/etc/udev/rules.d/99-respeaker.rules`, then replug the reSpeaker.
+
+### Scenarios for the results chapter
+
+```bash
+python tools/run_scenarios.py --runs 5 --speed 5
+```
+
+Runs 21 scenarios against the simulated robot, in-process — every rule,
+tokens used twice or too late, stopping under way, the watch catching lost
+telemetry, lost localisation and a route re-planned over a zone, a hundred
+identical evaluations — each marked with the hypothesis it tests. Writes
+`results/scenare-<date>.csv` (one row per run, opens in Excel) and prints how
+often each matched what was expected, with the measured times.
 
 ---
 
@@ -377,10 +502,13 @@ exception for the charger.
 pytest
 ```
 
-Seventeen tests over the gate and twenty-two over sites — what a valid map,
-place and zone is, that a broken map never becomes a site, and that a
-robot on a different map is refused. The two that
-matter most are not about any individual rule:
+213 cases: the gate, sites and maps, measuring the map, both languages,
+the robot's microphone (short answers, the hidden token, the direction
+check, the listening logic), and the whole server against the simulated robot — every
+verdict in the flat, faults, a trip that arrives, tokens that must not work,
+and the watch stopping a re-planned route, frozen telemetry and lost
+localisation. The simulation tests drive in real time and take a few
+seconds. The two that matter most are not about any individual rule:
 
 - `test_evaluate_changes_nothing` — asking the gate a question must not alter
   it, or the second question gets a different answer.
@@ -397,15 +525,22 @@ on an `osrf_pycommon` import, a ROS setup script has leaked onto your
 
 Worth saying plainly, since the point of the project is not overclaiming.
 
-- **The gate is as good as its inputs.** It reasons about clearance from the
-  closest laser return rather than by sampling the costmap. That errs towards
-  refusing, which is the right direction, but it is a coarse number.
+- **The gate is as good as its inputs.** Clearance comes from the saved map,
+  so it knows walls and furniture that were there when the room was mapped,
+  not a chair moved since; that is the obstacle rule's and Nav2's job. A 2-D
+  lidar sees one slice of the room, so a table top above it is not in the map
+  at all. Without a map, clearance falls back to the closest laser return.
 - **Localisation is detected, not solved.** The gate knows when AMCL has lost
   the robot and refuses to move it. Getting it un-lost is Nav2's problem.
 - **No model is involved in the gate, and no gate is involved in the model.**
-  A model that never calls `propose_move` at all cannot be stopped by this
-  design — the tools are the only route to the hardware, which is why
-  `confirm_move` is the single door and why it re-checks.
+  The tools are the only route to the hardware, and none of them can make the
+  robot move: only a person confirming in the panel can. The watch checks a
+  trip under way at 5 Hz, so it reacts within a fifth of a second plus the
+  time the robot needs to brake.
+- **The voice can only stop on its own.** A spoken yes needs a matching
+  direction; a spoken stop needs nothing. The direction check tells people
+  apart by where they stand, not by who they are: two people standing
+  together are one direction.
 - **The flat's map is the weak link.** The gate's zone and the real `PLACES`
   coordinates are only as trustworthy as the SLAM run behind them.
 
@@ -415,14 +550,17 @@ Worth saying plainly, since the point of the project is not overclaiming.
 
 ```
 gate/          the rules, the verdict types, the gate itself
-robot/         adapter Protocol, FakeRobot, RosRobot, tokens, light bar
-host/          MCP client, agent loop, model backends, FastAPI server, operator panel
-layout/        sites: loading maps, checking places and zones, the change log
+robot/         adapter Protocol, SimRobot, FakeRobot, RosRobot, tokens, light bar
+host/          MCP client, agent loop, model backends, FastAPI server, operator panel,
+               short answers and turns, speech in and out for the robot's microphone
+layout/        sites: maps, places and zones, the change log; measuring the map; the sim planner
+onboard/       runs on the robot: plan relay (in Docker), voice client (outside it)
+tools/         the simulated flat's generator and the scenario runner
 sites/         one folder per room: map, places, forbidden zones
 patches/       the change to Yahboom's driver node
-tests/         gate, site and language tests
+tests/         gate, site, measuring, language and simulation tests
 i18n.py        every sentence, in English and Czech
-server.py      the MCP server and its eight tools
+server.py      the MCP server: seven tools, operator routes, the trip watch
 FRICTION_LOG.md
 PRODUCT_FEEDBACK.md
 ```

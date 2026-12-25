@@ -217,6 +217,14 @@ select.mini option { background: var(--panel); color: var(--text); }
 #telemetry .v.warn { color: var(--limit); }
 #telemetry .v.bad  { color: var(--stop); }
 
+/* ---------- simulation controls (simulated robot only) ---------- */
+
+#simbox { border-top: 1px solid var(--line); background: var(--panel); padding: 10px 16px 12px; }
+#simbox .simhead { display: flex; gap: 10px; align-items: baseline; margin-bottom: 7px;
+  font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: .08em; }
+#simbox #simstate { font: 400 11px var(--mono); color: var(--dim); text-transform: none; letter-spacing: 0; }
+#simbox .simrow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+
 /* ---------- the verdict card: the loudest thing on screen ---------- */
 
 #card {
@@ -238,7 +246,8 @@ select.mini option { background: var(--panel); color: var(--text); }
 }
 #card.allow #cv { color: var(--allow); }
 #card.limit #cv { color: var(--limit); }
-#cw { color: var(--dim); margin-bottom: 16px; max-width: 62ch; }
+#cw { color: var(--dim); margin-bottom: 6px; max-width: 62ch; }
+#chint { color: var(--faint); font-size: 12px; margin-bottom: 14px; }
 #card button {
   padding: 10px 22px; margin-right: 9px;
   border-radius: 5px; cursor: pointer;
@@ -331,6 +340,7 @@ select.mini option { background: var(--panel); color: var(--text); }
       <button id="newmap" class="mini hidden" title="Load a map saved by map_saver (.yaml + .pgm)" data-i18n-title="t_newmap" data-i18n="newmap">New map…</button>
       <input id="mapfiles" type="file" accept=".yaml,.yml,.pgm" multiple class="hidden">
       <button id="fitview" class="mini hidden" title="Show the whole room again (or double-click the map)" data-i18n-title="t_fit" data-i18n="fit">Fit</button>
+      <button id="measurebtn" class="mini hidden" title="Room size, passage width under the cursor, and a ruler" data-i18n-title="t_measure" data-i18n="measure">Measure</button>
       <button id="editbtn" class="mini" data-i18n="edit">Edit map</button>
     </h2>
     <div class="map-wrap" id="mapwrap">
@@ -358,9 +368,30 @@ select.mini option { background: var(--panel); color: var(--text); }
       <div><div class="k" data-i18n="position">Position</div><div class="v" id="pos">—</div></div>
       <div><div class="k" data-i18n="doing">Doing</div><div class="v" id="state">—</div></div>
     </div>
+    <div id="simbox" class="hidden">
+      <div class="simhead"><span data-i18n="sim">Simulation</span><span id="simstate"></span></div>
+      <div class="simrow">
+        <button class="mini" data-sim="battery" data-v="12.4" data-i18n="sim_full">Battery full</button>
+        <button class="mini" data-sim="battery" data-v="11.2" data-i18n="sim_low">Battery low</button>
+        <button class="mini" data-sim="battery" data-v="10.6" data-i18n="sim_flat">Battery flat</button>
+      </div>
+      <div class="simrow">
+        <button class="mini" data-sim="obstacle_ahead" data-i18n="sim_ahead">Box in front</button>
+        <button class="mini" data-sim="obstacle_on_route" data-i18n="sim_route">Box on the route</button>
+        <button class="mini" id="simplace" data-i18n="sim_place">Place a box…</button>
+        <button class="mini" data-sim="clear_obstacles" data-i18n="sim_clear">Remove boxes</button>
+      </div>
+      <div class="simrow">
+        <button class="mini" data-sim="lost" data-toggle="lost" data-i18n="sim_lost">Lose position</button>
+        <button class="mini" data-sim="freeze" data-toggle="frozen" data-i18n="sim_freeze">Freeze telemetry 5 s</button>
+        <button class="mini" data-sim="wrong_map" data-toggle="wrong_map" data-i18n="sim_map">Wrong map</button>
+        <button class="mini" data-sim="reset" data-i18n="sim_reset">Reset</button>
+      </div>
+    </div>
     <div id="card">
       <div id="cv"></div>
       <div id="cw"></div>
+      <div id="chint" data-i18n="confirm_hint">Only a person can confirm: this button, or say “yes”.</div>
       <button id="go" data-i18n="confirm">Confirm</button>
       <button id="no" data-i18n="cancel">Cancel</button>
     </div>
@@ -400,6 +431,14 @@ const I18N = {
     map: "Map", newmap: "New map…", fit: "Fit", edit: "Edit map", recheck: "Check again",
     move: "Move", place: "Place", zone: "Zone", delete: "Delete", placehere: "Place at robot",
     save: "Save", cancel: "Cancel", confirm: "Confirm", estop: "Stop the robot",
+    measure: "Measure", t_measure: "Room size, passage width under the cursor, and a ruler",
+    room: "mapped space {0} × {1} m", floor: "floor {0} m²", passage: "passage {0} m",
+    measure_help: "Point at a passage to see how wide it is. Click two points to measure between them; Esc clears.",
+    sim: "Simulation", sim_full: "Battery full", sim_low: "Battery low", sim_flat: "Battery flat",
+    sim_ahead: "Box in front", sim_route: "Box on the route", sim_place: "Place a box…",
+    sim_clear: "Remove boxes", sim_lost: "Lose position", sim_freeze: "Freeze telemetry 5 s",
+    sim_map: "Wrong map", sim_reset: "Reset", sim_click: "Click the map where the box goes.",
+    confirm_hint: "Only a person can confirm: this button, or say “yes”.",
     newchat: "New chat", t_newchat: "Forget this conversation and start again",
     t_lang: "Language of the robot and this panel", lang_failed: "The language could not be switched.",
     charger: "Charger", t_charger: "Click the place where the charger stands",
@@ -431,7 +470,7 @@ const I18N = {
     mc_unverified: "⚠ ", mc_match: "✓ the robot is using this map",
     switch_failed: "Could not switch.", pick_both: "Select both files map_saver wrote: the .yaml and the .pgm.",
     load_failed: "The map could not be loaded.",
-    you: "You", robot: "Robot", host_error: "host error: ",
+    you: "You", you_robot: "You (at the robot)", robot: "Robot", host_error: "host error: ",
     cleared: "Cleared to go", cleared_half: "Cleared, at half speed",
     say_yes: "Yes, go ahead.", say_no: "No, cancel that.", say_stop: "Stop.",
   },
@@ -445,6 +484,14 @@ const I18N = {
     map: "Mapa", newmap: "Nová mapa…", fit: "Celá mapa", edit: "Upravit mapu", recheck: "Zkontrolovat znovu",
     move: "Posun", place: "Místo", zone: "Zóna", delete: "Smazat", placehere: "Místo u robota",
     save: "Uložit", cancel: "Zrušit", confirm: "Potvrdit", estop: "Zastavit robota",
+    measure: "Měřit", t_measure: "Rozměry prostoru, šířka průchodu pod kurzorem a pravítko",
+    room: "zmapovaný prostor {0} × {1} m", floor: "podlaha {0} m²", passage: "průchod {0} m",
+    measure_help: "Najeď myší na průchod a uvidíš jeho šířku. Kliknutím na dva body změříš vzdálenost; Esc měření smaže.",
+    sim: "Simulace", sim_full: "Baterie plná", sim_low: "Baterie slabá", sim_flat: "Baterie vybitá",
+    sim_ahead: "Překážka před robotem", sim_route: "Překážka na trase", sim_place: "Položit překážku…",
+    sim_clear: "Odstranit překážky", sim_lost: "Ztratit polohu", sim_freeze: "Výpadek telemetrie 5 s",
+    sim_map: "Jiná mapa", sim_reset: "Obnovit", sim_click: "Klikni do mapy, kam překážku položit.",
+    confirm_hint: "Potvrdit může jen člověk: tímto tlačítkem, nebo řekni „ano“.",
     newchat: "Nová konverzace", t_newchat: "Zapomenout konverzaci a začít znovu",
     t_lang: "Jazyk robota i tohoto panelu", lang_failed: "Jazyk se nepodařilo přepnout.",
     charger: "Nabíječka", t_charger: "Klikni na místo, kde stojí nabíječka",
@@ -476,7 +523,7 @@ const I18N = {
     mc_unverified: "⚠ ", mc_match: "✓ robot používá tuhle mapu",
     switch_failed: "Přepnutí se nepovedlo.", pick_both: "Vyber oba soubory z map_saver: .yaml i .pgm.",
     load_failed: "Mapu se nepodařilo nahrát.",
-    you: "Ty", robot: "Robot", host_error: "chyba hostitele: ",
+    you: "Ty", you_robot: "Ty (u robota)", robot: "Robot", host_error: "chyba hostitele: ",
     cleared: "Povoleno", cleared_half: "Povoleno, poloviční rychlostí",
     say_yes: "Ano, jeď.", say_no: "Ne, zruš to.", say_stop: "Stop.",
   },
@@ -518,10 +565,129 @@ let mapReady = false;
 mapImg.onload = () => { mapReady = true; fit(); draw(); };
 
 function showGridHint() {
-  $("maphint").innerHTML = MAP
-    ? L("grid") + " &nbsp;·&nbsp; " + L("grid_map") + ", " + fmt(MAP.res, 2)
+  const room = MEAS && MEAS.room;
+  const size = room
+    ? L("room", fmt(room.length, 2), fmt(room.width, 2)) + " &nbsp;·&nbsp; "
+      + L("floor", fmt(room.floor_area, 1)) + " &nbsp;·&nbsp; "
+    : "";
+  $("maphint").innerHTML = measuring ? size + L("measure_help")
+    : MAP
+    ? size + L("grid") + " &nbsp;·&nbsp; " + L("grid_map") + ", " + fmt(MAP.res, 2)
       + " m/px &nbsp;·&nbsp; " + L("grid_nav")
     : L("grid") + " &nbsp;·&nbsp; " + L("grid_nomap");
+}
+
+/* ---------- measuring ----------
+   Straight from the surveyed grid, the same way the server measures a route
+   (layout/measure.py): from a point, walk out until the floor ends, then the
+   opposite way. The shortest such chord through a point in a doorway is the
+   doorway. Unsurveyed floor ends a chord too. */
+let MEAS = null, measuring = false;
+let mhover = null;              // cursor in world coordinates, while measuring
+let ruler = [];                 // up to two points
+
+async function loadMeasurements() {
+  MEAS = null;
+  const res = await fetch("/api/operator/measure").catch(() => null);
+  const m = res && res.ok ? await res.json() : null;
+  if (m && m.cells) {
+    const bin = atob(m.cells);
+    const cells = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) cells[i] = bin.charCodeAt(i);
+    MEAS = { res: m.resolution, origin: m.origin, w: m.size[0], h: m.size[1], cells, room: m.room };
+  }
+  $("measurebtn").classList.toggle("hidden", !MEAS);
+  if (!MEAS) setMeasuring(false);
+  showGridHint(); draw();
+}
+
+function isFloor(x, y) {
+  const c = Math.floor((x - MEAS.origin[0]) / MEAS.res);
+  const r = MEAS.h - 1 - Math.floor((y - MEAS.origin[1]) / MEAS.res);
+  return c >= 0 && c < MEAS.w && r >= 0 && r < MEAS.h && MEAS.cells[r * MEAS.w + c] === 0;
+}
+function reach(x, y, dx, dy) {
+  const step = MEAS.res / 4;
+  let d = 0;
+  while (d < 6 && isFloor(x + dx * (d + step), y + dy * (d + step))) d += step;
+  return d;
+}
+// The shortest chord through a point, every 10°: { width, a, b } in metres.
+function narrowestChord(p) {
+  if (!MEAS || !isFloor(p.x, p.y)) return null;
+  let best = null;
+  for (let k = 0; k < 18; k++) {
+    const t = Math.PI * k / 18, dx = Math.cos(t), dy = Math.sin(t);
+    const f = reach(p.x, p.y, dx, dy), b = reach(p.x, p.y, -dx, -dy);
+    if (!best || f + b < best.width)
+      best = { width: f + b, a: { x: p.x + dx * f, y: p.y + dy * f }, b: { x: p.x - dx * b, y: p.y - dy * b } };
+  }
+  return best;
+}
+
+function setMeasuring(on) {
+  measuring = on;
+  $("measurebtn").classList.toggle("on", on);
+  if (!on) { ruler = []; mhover = null; }
+  showGridHint(); draw();
+}
+$("measurebtn").onclick = () => setMeasuring(!measuring);
+
+function label(text, a, b, color) {
+  cx.font = "500 12px 'IBM Plex Mono', monospace";
+  cx.textAlign = "center";
+  const w = cx.measureText(text).width + 10;
+  cx.fillStyle = "rgba(23,26,30,.88)";
+  cx.fillRect(a - w / 2, b - 10, w, 19);
+  cx.fillStyle = color;
+  cx.fillText(text, a, b + 4);
+}
+
+function drawMeasureOverlay() {
+  cx.save();
+  // the rectangle around the surveyed floor, with its two side lengths
+  const room = MEAS.room;
+  if (room) {
+    const c = room.corners.map(([x, y]) => px({ x, y }));
+    cx.setLineDash([6, 5]);
+    cx.strokeStyle = "rgba(122,170,214,.75)"; cx.lineWidth = 1.5;
+    cx.beginPath(); c.forEach(([a, b], i) => i ? cx.lineTo(a, b) : cx.moveTo(a, b));
+    cx.closePath(); cx.stroke();
+    cx.setLineDash([]);
+    [[0, 1], [1, 2]].forEach(([i, j]) => {
+      const [x0, y0] = room.corners[i], [x1, y1] = room.corners[j];
+      const [a, b] = px({ x: (x0 + x1) / 2, y: (y0 + y1) / 2 });
+      label(fmt(Math.hypot(x1 - x0, y1 - y0), 2) + " m", a, b, "#9cc4e8");
+    });
+  }
+  // the passage under the cursor: its narrowest line, wall to wall
+  const ch = mhover && ruler.length !== 1 ? narrowestChord(mhover) : null;
+  if (ch) {
+    const [a0, b0] = px(ch.a), [a1, b1] = px(ch.b), [a, b] = px(mhover);
+    cx.strokeStyle = "#e8ebee"; cx.lineWidth = 1.5;
+    cx.beginPath(); cx.moveTo(a0, b0); cx.lineTo(a1, b1); cx.stroke();
+    const len = Math.hypot(a1 - a0, b1 - b0) || 1, nx = -(b1 - b0) / len * 5, ny = (a1 - a0) / len * 5;
+    cx.beginPath();
+    cx.moveTo(a0 - nx, b0 - ny); cx.lineTo(a0 + nx, b0 + ny);
+    cx.moveTo(a1 - nx, b1 - ny); cx.lineTo(a1 + nx, b1 + ny);
+    cx.stroke();
+    label(L("passage", fmt(ch.width, 2)), a, b - 18, "#e8ebee");
+  }
+  // the ruler
+  if (ruler.length) {
+    const ends = ruler.length === 2 ? ruler : (mhover ? [ruler[0], mhover] : [ruler[0]]);
+    const pts = ends.map(px);
+    cx.strokeStyle = "#f2c230"; cx.fillStyle = "#f2c230"; cx.lineWidth = 2;
+    if (pts.length === 2) {
+      cx.beginPath(); cx.moveTo(...pts[0]); cx.lineTo(...pts[1]); cx.stroke();
+    }
+    pts.forEach(([a, b]) => { cx.beginPath(); cx.arc(a, b, 3.5, 0, 7); cx.fill(); });
+    if (ends.length === 2) {
+      const dist = Math.hypot(ends[1].x - ends[0].x, ends[1].y - ends[0].y);
+      label(fmt(dist, 2) + " m", (pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2 - 14, "#f2c230");
+    }
+  }
+  cx.restore();
 }
 
 async function loadSite() {
@@ -534,7 +700,9 @@ async function loadSite() {
   mapReady = false;
   if (!m) {
     MAP = null;
-    showGridHint();
+    MEAS = null;
+    $("measurebtn").classList.add("hidden");
+    setMeasuring(false);
     return;
   }
   MAP = { res: m.resolution, origin: m.origin, size: m.size, extent: m.extent };
@@ -542,6 +710,7 @@ async function loadSite() {
   MAP.y1 = MAP.origin[1] + MAP.size[1] * MAP.res;
   showGridHint();
   mapImg.src = "/api/operator/map.png?r=" + site.revision;
+  loadMeasurements();
 }
 
 let hazard = null;              // diagonal warning stripes, built once
@@ -674,6 +843,14 @@ function draw() {
     cx.setLineDash([7, 5]); cx.stroke(); cx.setLineDash([]);
   }
 
+  // boxes dropped in the simulation
+  ((scene.sim && scene.sim.obstacles) || []).forEach(o => {
+    const [a, b] = px(o);
+    cx.beginPath(); cx.arc(a, b, Math.max(4, o.r * T.s), 0, 7);
+    cx.fillStyle = "rgba(242,194,48,.28)"; cx.fill();
+    cx.strokeStyle = "#f2c230"; cx.lineWidth = 1.5; cx.stroke();
+  });
+
   // named places, except those a forbidden zone already labels
   shownPlaces().forEach(p => {
     const shadowed = !editing && shownZones().some(
@@ -713,6 +890,8 @@ function draw() {
   cx.beginPath(); cx.moveTo(a, b);
   cx.lineTo(a + Math.cos(-r.yaw) * (rad + 13), b + Math.sin(-r.yaw) * (rad + 13));
   cx.strokeStyle = cx.fillStyle; cx.lineWidth = 3; cx.stroke();
+
+  if (measuring && MEAS) drawMeasureOverlay();
 }
 
 
@@ -764,6 +943,7 @@ function setTool(t) {
 function startEditing() {
   if (!siteData) return;
   editing = true;
+  setMeasuring(false);
   draft = {
     places: siteData.places.map(p => ({ name: p.name, x: p.x, y: p.y, charger: !!p.charger })),
     zones: siteData.zones.map(z => ({ name: z.name, polygon: z.polygon.map(([x, y]) => ({ x, y })) })),
@@ -868,19 +1048,40 @@ cv.addEventListener("wheel", e => {
 let panning = null;
 cv.addEventListener("mousedown", e => {
   if (dragging || (editing && tool !== "move")) return;  // the editor got it first
-  panning = { x: e.clientX, y: e.clientY, ox: T.ox, oy: T.oy };
+  panning = { x: e.clientX, y: e.clientY, ox: T.ox, oy: T.oy, moved: false };
   cv.style.cursor = "grabbing";
 });
 addEventListener("mousemove", e => {
   if (!panning) return;
   const dx = e.clientX - panning.x, dy = e.clientY - panning.y;
-  if (!manualView && Math.hypot(dx, dy) < 3) return;   // a click, not a drag
+  if (!panning.moved && Math.hypot(dx, dy) < 3) return;   // a click, not a drag
+  panning.moved = true;
   manualView = true;
   $("fitview").classList.remove("hidden");
   T.ox = panning.ox + dx; T.oy = panning.oy + dy;
   draw();
 });
-addEventListener("mouseup", () => { panning = null; cv.style.cursor = ""; });
+addEventListener("mouseup", e => {
+  // A click without a drag places a ruler end, or whatever the simulation
+  // is waiting to put on the floor.
+  if (panning && !panning.moved && !editing && e.target === cv) {
+    const r = cv.getBoundingClientRect();
+    const p = world(e.clientX - r.left, e.clientY - r.top);
+    if (typeof simPlacing !== "undefined" && simPlacing) simPlace(p);
+    else if (measuring) { ruler = ruler.length === 1 ? [ruler[0], p] : [p]; draw(); }
+  }
+  panning = null; cv.style.cursor = "";
+});
+cv.addEventListener("mousemove", e => {
+  if (!measuring) return;
+  const r = cv.getBoundingClientRect();
+  mhover = world(e.clientX - r.left, e.clientY - r.top);
+  draw();
+});
+cv.addEventListener("mouseleave", () => { if (measuring) { mhover = null; draw(); } });
+addEventListener("keydown", e => {
+  if (measuring && e.key === "Escape" && e.target.tagName !== "INPUT") { ruler = []; draw(); }
+});
 
 function resetView() {
   manualView = false;
@@ -1046,6 +1247,9 @@ async function refresh() {
     $("state").textContent = !scene.robot.localized ? L("lost")
       : scene.robot.moving ? L("driving") : L("stopped");
 
+    showSim(scene.sim);
+    showAlert(scene.alert);
+
     fit();
     draw();
   } catch (e) {
@@ -1053,8 +1257,57 @@ async function refresh() {
   }
 }
 addEventListener("resize", () => { fit(); draw(); });
-refresh();
-setInterval(refresh, 1500);
+// Often while the robot is driving, so it is seen to move; calmly otherwise.
+(async function tick() {
+  await refresh();
+  setTimeout(tick, scene && scene.robot && scene.robot.moving ? 250 : 1200);
+})();
+
+/* ---------- the simulated robot's faults ---------- */
+let simPlacing = false;
+function showSim(sim) {
+  $("simbox").classList.toggle("hidden", !sim);
+  if (!sim) return;
+  $("simstate").textContent = "×" + sim.speed + " · " + fmt(sim.battery, 2) + " V"
+    + (sim.events.length ? " · " + sim.events[sim.events.length - 1] : "");
+  document.querySelectorAll("#simbox [data-toggle]").forEach(
+    b => b.classList.toggle("on", !!sim[b.dataset.toggle]));
+}
+async function simAction(body) {
+  await fetch("/api/operator/sim", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  }).catch(() => null);
+  refresh();
+}
+document.querySelectorAll("#simbox [data-sim]").forEach(b => b.onclick = () => {
+  const body = { action: b.dataset.sim };
+  if (b.dataset.v) body.volts = +b.dataset.v;
+  if (b.dataset.sim === "freeze") body.seconds = 5;
+  else if (b.dataset.toggle) body.on = !(scene && scene.sim && scene.sim[b.dataset.toggle]);
+  simAction(body);
+});
+$("simplace").onclick = () => {
+  simPlacing = !simPlacing;
+  $("simplace").classList.toggle("on", simPlacing);
+  if (simPlacing) $("maphint").textContent = L("sim_click"); else showGridHint();
+};
+function simPlace(p) {
+  simPlacing = false;
+  $("simplace").classList.remove("on");
+  showGridHint();
+  simAction({ action: "obstacle", x: p.x, y: p.y });
+}
+
+/* ---------- the gate stopping a trip under way ---------- */
+let lastAlert = null;
+function showAlert(alert) {
+  if (!alert) return;
+  if (lastAlert !== null && alert.id !== lastAlert && alert.text) {
+    hideCard();
+    robotSays({ text: alert.text, level: alert.level });
+  }
+  lastAlert = alert.id;
+}
 
 /* ---------- conversation + log ---------- */
 let conversation = null;                 // the host's conversation number
@@ -1111,15 +1364,32 @@ ws.onopen  = () => { $("led-mcp").className = "led on"; $("mic").disabled = fals
 ws.onclose = () => { $("led-mcp").className = "led off"; $("mic").disabled = true;
                      $("miclabel").textContent = L("lost_conn"); };
 
-function send(t) { bubble(L("you"), t, true); ws.send(t); }
+// The host draws nothing back to the sender specially: every panel gets
+// the same "heard" event, whether the sentence came from here, another
+// panel, or the robot's own microphone.
+function send(t) { ws.send(t); }
 
 ws.onmessage = ev => {
   const m = JSON.parse(ev.data);
+  // When the robot's microphone heard it, the robot answers out loud
+  // itself; the panel only shows it, so the answer is not said twice.
+  const voice = m.source !== "robot";
+
+  if (m.type === "heard") {
+    bubble(m.source === "robot" ? L("you_robot") : L("you"), m.text, true);
+  }
 
   if (m.type === "say") {
     bubble(L("robot"), m.text);
-    speak(m.text);
+    if (voice) speak(m.text);
     if (STOP_RE.test(m.text)) hideCard();
+  }
+
+  if (m.type === "operator") {
+    // A trip confirmed, cancelled or stopped: by a button in some panel,
+    // or by yes / no / stop heard anywhere.
+    hideCard();
+    robotSays(m, voice);
   }
 
   if (m.type === "tool_call") {
@@ -1159,13 +1429,53 @@ function showCard(text) {
   $("cv").textContent = limit ? L("cleared_half") : L("cleared");
   // Deliberately no autofocus: a focused Confirm button turns a stray
   // Enter keypress into a moving robot. Confirmation is always explicit.
-  $("cw").textContent = text.replace(/\s*(Confirm with token|Potvrď to tokenem).*$/, "");
+  $("cw").textContent = text.replace(/\s*(The person confirms|Člověk to potvrdí).*$/, "");
 }
 function hideCard() { $("card").className = ""; pendingToken = null; }
 
-$("go").onclick    = () => { send(L("say_yes")); hideCard(); };
-$("no").onclick    = () => { send(L("say_no")); hideCard(); };
-$("estop").onclick = () => { send(L("say_stop")); hideCard(); };
+// The model can offer a trip but has no tool to agree to one. These go
+// straight to the robot server's operator routes: a person pressed the
+// button, or said yes, no or stop to the panel.
+async function operatorAction(path, body) {
+  const res = await fetch("/api/operator/" + path, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify(body || {}),
+  }).catch(() => null);
+  if (!res) return { text: L("no_answer"), level: "STOP", failed: true };
+  const out = await res.json().catch(() => ({}));
+  return out.text ? out : { text: out.error || L("no_answer"), level: "STOP", failed: true };
+}
+function robotSays(out, voice = true) {
+  bubble(L("robot"), out.text);
+  if (voice) speak(out.text);
+  logline(out.level, out.text);
+  if (out.level === "STOP") markStop(out.text);
+  refresh();
+}
+async function confirmTrip() {
+  const token = pendingToken;
+  hideCard();
+  if (token) answered(await operatorAction("confirm", { token }));
+}
+async function cancelTrip() {
+  const token = pendingToken;
+  hideCard();
+  answered(await operatorAction("cancel", { token }));
+}
+async function stopRobot() {
+  hideCard();
+  answered(await operatorAction("stop"));
+}
+// The real answer comes back to every panel as an "operator" event.
+// Only a failure to reach the host is shown from here.
+function answered(out) { if (out.failed) robotSays(out); }
+$("go").onclick    = confirmTrip;
+$("no").onclick    = cancelTrip;
+$("estop").onclick = stopRobot;
+
+// Yes, no and stop are recognised on the host now (host/dialog.py), the
+// same way for the panel and for the robot's own microphone.
+function heard(text) { send(text); }
 
 /* ---------- speech ---------- */
 function speak(t) {
@@ -1180,7 +1490,7 @@ if (SR) {
   rec = new SR();
   rec.lang = LANG === "cs" ? "cs-CZ" : "en-US";
   rec.interimResults = false;
-  rec.onresult = e => send(e.results[0][0].transcript);
+  rec.onresult = e => heard(e.results[0][0].transcript);
   rec.onend = () => { $("mic").className = ""; $("miclabel").textContent = L("hold"); };
   rec.onerror = () => { $("mic").className = ""; $("miclabel").textContent = L("hold"); };
 } else {
@@ -1199,7 +1509,7 @@ $("mic").onclick = () => {
 
 $("text").onkeydown = e => {
   if (e.key === "Enter" && e.target.value.trim()) {
-    send(e.target.value.trim());
+    heard(e.target.value.trim());
     e.target.value = "";
   }
 };

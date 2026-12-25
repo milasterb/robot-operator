@@ -76,8 +76,8 @@ def test_czech_does_not_change_what_the_gate_decides(czech):
 
 def test_the_offer_carries_a_token_the_panel_can_find(czech):
     text = i18n.t("tool.offer", name="kuchyň", warning="", token="Ab3_x-9")
-    assert re.search(r"token(?:em)? ([A-Za-z0-9_-]+)", text).group(1) == "Ab3_x-9"
-    assert re.sub(r"\s*(Confirm with token|Potvrď to tokenem).*$", "", text) == "Můžu jet na místo „kuchyň“."
+    assert re.search(r"\(token ([A-Za-z0-9_-]+)\)", text).group(1) == "Ab3_x-9"
+    assert re.sub(r"\s*(The person confirms|Člověk to potvrdí).*$", "", text) == "Můžu jet na místo „kuchyň“."
 
 
 def test_spoken_place_names_ignore_diacritics_and_case():

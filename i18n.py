@@ -99,6 +99,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "en": "That destination is inside {zone}, which is off limits.",
         "cs": "Cíl leží v zóně „{zone}“, kam nesmím.",
     },
+    "gate.clear": {
+        "en": "The route is clear.",
+        "cs": "Cesta je volná.",
+    },
     "gate.zone_route": {
         "en": "The route passes through {zone}, which is off limits.",
         "cs": "Trasa vede přes zónu „{zone}“, kam nesmím.",
@@ -146,8 +150,18 @@ MESSAGES: dict[str, dict[str, str]] = {
         "cs": "Tuhle cestu udělat nemůžu. {reasons}",
     },
     "tool.offer": {
-        "en": "I can drive to {name}.{warning} Confirm with token {token} within 30 seconds.",
-        "cs": "Můžu jet na místo „{name}“.{warning} Potvrď to tokenem {token} do 30 sekund.",
+        "en": "I can drive to {name}.{warning} The person confirms it in the panel, "
+              "with the Confirm button or by saying yes, within 30 seconds. (token {token})",
+        "cs": "Můžu jet na místo „{name}“.{warning} Člověk to potvrdí v panelu tlačítkem "
+              "Potvrdit nebo slovem „ano“ do 30 sekund. (token {token})",
+    },
+    "tool.cancelled": {
+        "en": "Cancelled. I am staying where I am.",
+        "cs": "Zrušeno. Zůstávám, kde jsem.",
+    },
+    "tool.watch_stop": {
+        "en": "I stopped on the way. {reasons}",
+        "cs": "Zastavil jsem za jízdy. {reasons}",
     },
     "tool.changed": {
         "en": "Something changed while we were talking, so I am staying put. {reasons}",
@@ -399,6 +413,18 @@ MESSAGES: dict[str, dict[str, str]] = {
         "en": "Send the map's name, its .yaml text and its .pgm file.",
         "cs": "Pošli jméno mapy, text jejího .yaml a soubor .pgm.",
     },
+    "op.no_token": {
+        "en": "Which trip? Send the token from the offer.",
+        "cs": "Kterou jízdu? Pošli token z nabídky.",
+    },
+    "op.not_sim": {
+        "en": "Only the simulated robot takes faults.",
+        "cs": "Poruchy jde vyvolat jen u simulovaného robota.",
+    },
+    "op.sim_action": {
+        "en": "Unknown simulation action: {action}.",
+        "cs": "Neznámá akce simulace: {action}.",
+    },
     "op.which_language": {
         "en": "Language must be one of: {codes}.",
         "cs": "Jazyk musí být jeden z: {codes}.",
@@ -406,5 +432,28 @@ MESSAGES: dict[str, dict[str, str]] = {
     "op.which_site": {
         "en": "Say which site to switch to.",
         "cs": "Řekni, na kterou lokaci přepnout.",
+    },
+    # ---- the robot's own microphone (host/voice.py, host/turns.py) ----
+    "voice.not_understood": {
+        "en": "Sorry, I did not catch that.",
+        "cs": "Promiň, nerozuměl jsem.",
+    },
+    "voice.confirm_in_panel": {
+        "en": "Please confirm this trip in the panel.",
+        "cs": "Tuhle jízdu prosím potvrď v panelu.",
+    },
+    "voice.wrong_direction": {
+        "en": "The yes has to come from whoever asked for the trip. "
+              "Please confirm it in the panel.",
+        "cs": "Potvrzení musí přijít od toho, kdo jízdu zadal. "
+              "Potvrď ji prosím v panelu.",
+    },
+    "voice.no_stt": {
+        "en": "Speech recognition is not installed on the host: {why}",
+        "cs": "Rozpoznávání řeči na hostiteli není nainstalované: {why}",
+    },
+    "voice.bad_audio": {
+        "en": "Send 16 kHz mono 16-bit WAV audio.",
+        "cs": "Pošli zvuk jako WAV, 16 kHz, mono, 16 bitů.",
     },
 }

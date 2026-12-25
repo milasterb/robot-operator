@@ -4,7 +4,9 @@ import base64
 import binascii
 import dataclasses
 import json
+import math
 import os
+import threading
 import time
 import unicodedata
 
@@ -14,8 +16,9 @@ from starlette.responses import JSONResponse, Response
 
 from gate.gate import Gate
 from gate.rules import GateConfig
-from gate.types import Level, Point
+from gate.types import Level, MoveProposal, Point
 from i18n import SUPPORTED, language, num, seconds_ago, set_language, t
+from layout.measure import measure
 from layout import (
     Site, SiteError, compare_with_robot, create_site, list_sites, load_site, log_change,
     parse_site, save_site, site_folder,
@@ -24,26 +27,35 @@ from robot.adapter import FakeRobot
 from robot.lights import Level as LightLevel
 from robot.tokens import TokenError, TokenStore
 
-# Set ROBOT_HOST to the robot's address to drive the real thing:
-#     ROBOT_HOST=192.168.1.42 python server.py
-# Without it the server runs against the in-memory robot, which is how the
-# tools and the panel get developed without hardware.
+# Which robot:
+#     ROBOT_HOST=192.168.1.42 python server.py   the real one, over rosbridge
+#     python server.py                           the simulated one (robot/sim.py)
+#     SIM=0 python server.py                     the in-memory FakeRobot of the tests
 ROBOT_HOST = os.environ.get("ROBOT_HOST")
+SIM = os.environ.get("SIM", "1").strip().lower() not in ("0", "off", "no", "fake")
+
+# robot_width is the one number here that is not measured from the map.
+# Measure the X3 across its widest point, wheels included, and put it in
+# .env as ROBOT_WIDTH (metres): both clearance rules are derived from it,
+# and so is the margin the simulated robot keeps from walls.
+ROBOT_WIDTH = float(os.environ.get("ROBOT_WIDTH", "0.20"))
 
 if ROBOT_HOST:
     from robot.ros_adapter import RosRobot
 
     robot = RosRobot(ROBOT_HOST)
     robot.connect()
+elif SIM:
+    from robot.sim import SimRobot
+
+    robot = SimRobot(ROBOT_WIDTH)
 else:
     robot = FakeRobot()
+SIMULATED = not ROBOT_HOST and SIM
 
-# robot_width is the one number here that is not measured from the map.
-# Measure the X3 across its widest point, wheels included, before trusting
-# the clearance rules: they are both derived from it.
 # The charger comes from the site (a place marked "charger": true), set in
 # SiteKeeper._apply below — never from a word in some language.
-gate = Gate(GateConfig(robot_width=0.20, charger_name=None))
+gate = Gate(GateConfig(robot_width=ROBOT_WIDTH, charger_name=None))
 tokens = TokenStore()
 
 
@@ -102,7 +114,9 @@ class SiteKeeper:
     def _apply(self, site: Site) -> None:
         gate.config = dataclasses.replace(
             gate.config, zones=list(site.zones), charger_name=site.charger)
-        if isinstance(robot, FakeRobot):
+        if hasattr(robot, "set_site"):
+            robot.set_site(site)
+        elif isinstance(robot, FakeRobot):
             robot.places = dict(site.places)
         self.check_map(refetch=True)
 
@@ -150,7 +164,8 @@ class SiteKeeper:
 
 # Which room: SITE in the shell or in .env. Without it the in-memory robot
 # gets the demo flat and the real one gets the living room it was mapped in.
-sites = SiteKeeper(site_folder(os.environ.get("SITE") or ("obyvak" if ROBOT_HOST else "demo")))
+sites = SiteKeeper(site_folder(
+    os.environ.get("SITE") or ("obyvak" if ROBOT_HOST else "sim-byt" if SIM else "demo")))
 
 mcp = MCPServer("robot-operator", version="0.4.0")
 
@@ -197,8 +212,8 @@ def list_places() -> str:
 def propose_move(place: str) -> str:
     """Plan a trip and judge whether it is safe. Does NOT move the robot.
 
-    Always call this before confirm_move. Read the whole answer out loud,
-    including any warning, and wait for the person to agree.
+    Read the answer out loud, including any warning, but never the token.
+    Only the person can confirm the trip, in the panel; you cannot.
     """
     try:
         name, goal = _resolve(place)
@@ -207,7 +222,7 @@ def propose_move(place: str) -> str:
 
     sites.check_map()
     state = robot.get_state()
-    proposal = robot.plan(goal, name)
+    proposal = _measured(robot.plan(goal, name))
     verdict = gate.evaluate(state, proposal)
 
     if verdict.level is Level.STOP:
@@ -224,16 +239,33 @@ def propose_move(place: str) -> str:
     return t("tool.offer", name=name, warning=warning, token=pending.token)
 
 
-@mcp.tool()
-def confirm_move(token: str) -> str:
+def _measured(proposal):
+    """The narrowest point of the route, read from the site's map.
+
+    The planner says where the route goes; the map says how much room there
+    is along it. Without a map the adapter's own estimate stands.
+    """
+    site = sites.site
+    if site.grid is None or not proposal.path:
+        return proposal
+    narrowest = measure(site.grid).narrowest_on(proposal.path)
+    if narrowest is None:
+        return proposal
+    return dataclasses.replace(proposal, min_clearance=narrowest[0])
+
+
+def confirm_move(token: str) -> tuple[str, Level]:
     """Carry out a move that propose_move offered, using its token.
 
-    The safety check runs again here, so a move can still be refused.
+    Not an MCP tool. The model can propose a trip but never agree to one:
+    only the operator's panel calls this (/operator/confirm), after a person
+    pressed Confirm or said yes. The safety check runs again here, so a
+    move can still be refused.
     """
     try:
         pending = tokens.redeem(token)
     except TokenError as e:
-        return str(e)
+        return str(e), Level.STOP
 
     sites.check_map()
     state = robot.get_state()
@@ -242,26 +274,107 @@ def confirm_move(token: str) -> str:
 
     if verdict.level is Level.STOP:
         robot.set_light(LightLevel.STOP)
-        return t("tool.changed", reasons=" ".join(verdict.reasons))
+        return t("tool.changed", reasons=" ".join(verdict.reasons)), Level.STOP
 
     robot.drive(pending.proposal, verdict.speed_factor)
+    watch.begin(pending.proposal)
     robot.set_light(
         LightLevel.LIMIT if verdict.speed_factor < 1.0 else LightLevel.ALLOW
     )
 
     name = pending.proposal.goal_name or t("tool.destination")
     if verdict.speed_factor < 1.0:
-        return t("tool.driving_half", name=name)
-    return t("tool.driving", name=name)
+        return t("tool.driving_half", name=name), Level.LIMIT
+    return t("tool.driving", name=name), Level.ALLOW
 
 
 @mcp.tool()
 def stop() -> str:
     """Stop the robot immediately. Never needs confirmation."""
     robot.halt()
+    watch.end()
     tokens.discard_all()
     robot.set_light(LightLevel.STOP)
     return t("tool.stopped")
+
+
+class TripWatch:
+    """The gate keeps looking while the robot drives.
+
+    A trip is judged before it starts, on the route the planner offered
+    then. Under way, Nav2 re-plans round anything new in its path, and the
+    new route can run straight over a forbidden zone: the planner has never
+    heard of zones. Telemetry can stop arriving, localisation can be lost.
+    Five times a second this re-checks the route still ahead with the
+    gate's watch rules, and stops the robot on the first STOP.
+    """
+
+    PERIOD = 0.2          # seconds
+    SETTLE = 2.0          # seconds before "not moving" can mean "arrived"
+    ARRIVED = 0.35        # metres from the goal
+    GAVE_UP = 6.0         # seconds standing still away from the goal: Nav2 gave up
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.trip = None              # (proposal, started)
+        self._still_since = None
+        self.alert = {"id": 0}
+        threading.Thread(target=self._run, name="trip-watch", daemon=True).start()
+
+    def begin(self, proposal) -> None:
+        with self._lock:
+            self.trip = (proposal, time.monotonic())
+            self._still_since = None
+
+    def end(self) -> None:
+        with self._lock:
+            self.trip = None
+
+    def _run(self) -> None:
+        while True:
+            time.sleep(self.PERIOD)
+            try:
+                self.check()
+            except Exception as e:       # never let the watch die quietly
+                print(f"trip watch: {e}")
+
+    def check(self, now: float | None = None) -> None:
+        with self._lock:
+            if self.trip is None:
+                return
+            proposal, started = self.trip
+        now = time.monotonic() if now is None else now
+        state = robot.get_state()
+        here = Point(state.pose.x, state.pose.y)
+        ahead = MoveProposal(proposal.goal, proposal.goal_name,
+                             [here] + list(getattr(robot, "current_path", []) or []),
+                             proposal.min_clearance)
+
+        verdict = gate.watch(state, ahead, now)
+        if verdict is not None:
+            robot.halt()
+            tokens.discard_all()
+            robot.set_light(LightLevel.STOP)
+            gate.commit(verdict, proposal)
+            with self._lock:
+                self.trip = None
+                self.alert = {"id": self.alert["id"] + 1, "level": "STOP",
+                              "text": t("tool.watch_stop", reasons=" ".join(verdict.reasons))}
+            print(f"Trip watch stopped the robot: {' '.join(verdict.reasons)}")
+            return
+
+        # Over? Not moving, after the robot has had time to start, either at
+        # the goal or long enough elsewhere that Nav2 must have given up.
+        if state.moving or now - started < self.SETTLE:
+            self._still_since = None
+            return
+        self._still_since = self._still_since or now
+        near = math.hypot(here.x - proposal.goal.x, here.y - proposal.goal.y) <= self.ARRIVED
+        if near or now - self._still_since > self.GAVE_UP:
+            self.end()
+
+
+watch = TripWatch()
 
 
 @mcp.tool()
@@ -317,7 +430,10 @@ def get_scene() -> str:
         "path": [
             {"x": p.x, "y": p.y} for p in getattr(robot, "current_path", [])
         ],
+        "alert": watch.alert,
     }
+    if SIMULATED:
+        scene["sim"] = robot.status()
     return json.dumps(scene)
 
 
@@ -416,6 +532,91 @@ async def operator_switch(request: Request) -> JSONResponse:
     except SiteError as e:
         return _error(str(e))
     return await operator_site(request)
+
+
+@mcp.custom_route("/operator/measure", methods=["GET"])
+async def operator_measure(request: Request) -> JSONResponse:
+    """The surveyed grid and the size of the space, for the panel."""
+    site = sites.current()
+    if site.grid is None:
+        return JSONResponse({"room": None})
+    return JSONResponse(measure(site.grid).to_json())
+
+
+# ---- the decisions only a person makes ------------------------------------
+
+async def _token(request: Request) -> str | None:
+    try:
+        token = (await request.json()).get("token")
+    except (json.JSONDecodeError, AttributeError):
+        return None
+    return token if isinstance(token, str) and token else None
+
+
+@mcp.custom_route("/operator/confirm", methods=["POST"])
+async def operator_confirm(request: Request) -> JSONResponse:
+    """The Confirm button, or "yes" said to the panel. The only way a
+    proposed trip turns into motion."""
+    token = await _token(request)
+    if token is None:
+        return _error(t("op.no_token"))
+    text, level = confirm_move(token)
+    return JSONResponse({"text": text, "level": level.name})
+
+
+@mcp.custom_route("/operator/cancel", methods=["POST"])
+async def operator_cancel(request: Request) -> JSONResponse:
+    token = await _token(request)
+    if token is not None:
+        tokens.discard(token)
+    robot.set_light(LightLevel.IDLE)
+    return JSONResponse({"text": t("tool.cancelled"), "level": "ALLOW"})
+
+
+@mcp.custom_route("/operator/stop", methods=["POST"])
+async def operator_stop(request: Request) -> JSONResponse:
+    """The panel's Stop button: straight to the robot, not through the model."""
+    return JSONResponse({"text": stop(), "level": "STOP"})
+
+
+# ---- faults for the simulated robot ---------------------------------------
+
+@mcp.custom_route("/operator/sim", methods=["POST"])
+async def operator_sim(request: Request) -> JSONResponse:
+    """Make the simulated robot's life harder, from the panel or a script."""
+    if not SIMULATED:
+        return _error(t("op.not_sim"), status=403)
+    try:
+        body = await request.json()
+        action = str(body["action"])
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return _error(t("op.sim_action", action="?"))
+    if action == "battery":
+        robot.set_battery(float(body["volts"]))
+    elif action == "obstacle":
+        robot.add_obstacle(float(body["x"]), float(body["y"]))
+    elif action == "obstacle_ahead":
+        robot.obstacle_ahead()
+    elif action == "obstacle_on_route":
+        robot.obstacle_on_route()
+    elif action == "clear_obstacles":
+        robot.clear_obstacles()
+    elif action == "lost":
+        robot.set_lost(bool(body.get("on", True)))
+    elif action == "freeze":
+        robot.freeze_telemetry(float(body.get("seconds", 5)))
+    elif action == "wrong_map":
+        robot.set_wrong_map(bool(body.get("on", True)))
+        sites.check_map(refetch=True)
+    elif action == "reset":
+        watch.end()
+        tokens.discard_all()
+        robot.reset()
+        sites.check_map(refetch=True)
+        robot.set_light(LightLevel.IDLE)
+    else:
+        return _error(t("op.sim_action", action=action))
+    return JSONResponse(robot.status())
 
 
 @mcp.custom_route("/operator/language", methods=["GET"])

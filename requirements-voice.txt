@@ -1,0 +1,5 @@
+# On the notebook, for the robot's own microphone (host/voice.py).
+# The panel works without these.
+faster-whisper
+piper-tts
+numpy
