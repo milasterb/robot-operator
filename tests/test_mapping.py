@@ -56,6 +56,11 @@ def test_strafing_checks_the_side_it_moves_to():
     assert guard(0, -0.15, 0, left_wall, RADIUS)[3] is False     # away from it
 
 
+def test_the_robots_own_mounts_do_not_block_it():
+    # a camera post 6 cm from the lidar, straight ahead: part of the robot
+    assert guard(0.12, 0, 0, wall(0, 0.06), RADIUS)[3] is False
+
+
 def test_missing_or_bogus_returns_do_not_block():
     ranges = [(0.0, float("inf")), (0.0, float("nan")), (0.0, 0.0), (0.0, None)]
     assert guard(0.15, 0, 0, ranges, RADIUS)[3] is False
@@ -210,7 +215,7 @@ def test_mapping_reveals_the_flat_and_hand_driving_moves_the_robot(sim):
 def test_the_robot_stops_on_its_own_when_commands_stop(sim):
     sim.set_mode("mapping")
     drive(sim, 0.15, 0, 0, 0.5)
-    time.sleep(0.5)                                  # longer than a command lives
+    time.sleep(0.8)                                  # longer than a command lives
     here = sim.pose
     time.sleep(0.5)
     assert (sim.pose.x, sim.pose.y) == (here.x, here.y)

@@ -22,7 +22,7 @@ service on the Pi (see onboard/install.sh). It does three jobs:
 3. **Hand driving while mapping, with its own safety rules.** This is the
    one place a person moves the robot without the gate, so:
        - only in mapping mode;
-       - every command lives 0.3 s: if the panel stops sending (key let go,
+       - every command lives 0.6 s: if the panel stops sending (key let go,
          tab closed, Wi-Fi gone), this process sends zero itself. Many
          drivers keep the last speed they were given, so silence alone
          would not stop the robot;
@@ -68,7 +68,11 @@ CONFIG = Path(os.environ.get("SUPERVISOR_CONFIG", Path(__file__).with_name("robo
 MODES = ("idle", "mapping", "navigation")
 
 # Hand driving, in the robot's own frame (x forward, y left).
-TELEOP_LIFETIME = 0.3          # seconds a command is good for
+# Seconds a command is good for. The panel sends ten a second, through the
+# host and the server; 0.3 s let one slow hop stop the robot, so it drove in
+# jerks (and jerks make wheels slip, which smears the map). 0.6 s rides over
+# Wi-Fi hiccups and still stops the robot quickly once the key is let go.
+TELEOP_LIFETIME = 0.6
 # Slow on purpose: gmapping with an RPLIDAR A1 (about 7 scans a second) and
 # mecanum wheels, which slip most when turning, smears the map at speed.
 # robot.json's "teleop" can change both.
@@ -103,8 +107,8 @@ def guard(vx: float, vy: float, wz: float, ranges, radius: float,
     heading = math.atan2(vy, vx)
     room = radius + STOP_MARGIN + speed * LOOK_AHEAD
     for angle, distance in ranges:
-        if distance is None or not math.isfinite(distance) or distance <= 0.02:
-            continue                   # no echo / the robot's own frame
+        if distance is None or not math.isfinite(distance) or distance <= radius * 0.8:
+            continue                   # no echo, or the robot's own body and mounts
         off = abs((angle - heading + math.pi) % (2 * math.pi) - math.pi)
         if off <= SECTOR and distance < room:
             return 0.0, 0.0, wz, True

@@ -1462,7 +1462,7 @@ async function loadLiveMap() {
 }
 
 // Hand driving. Held keys and buttons make one velocity, sent ten times a
-// second. Let go and the sending stops; the robot stops itself 0.3 s later
+// second. Let go and the sending stops; the robot stops itself 0.6 s later
 // even if the "stop" never arrives.
 const DRIVE = { w: [1, 0, 0], s: [-1, 0, 0], a: [0, 1, 0], d: [0, -1, 0], q: [0, 0, 1], e: [0, 0, -1] };
 const held = new Set();

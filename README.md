@@ -484,7 +484,7 @@ it has rules of its own, enforced on the robot (`onboard/supervisor.py`), not
 in the browser:
 
 - only in mapping mode, and never reachable by the model;
-- only while a key or button is held, and each command lives 0.3 s: let go,
+- only while a key or button is held, and each command lives 0.6 s: let go,
   close the tab or lose the Wi-Fi, and the robot sends itself zero (many
   drivers keep the last speed they were given, so silence would not do);
 - at most 0.12 m/s and 0.35 rad/s (`teleop` in `onboard/robot.json`): slow turns make clean maps with an A1 lidar and mecanum wheels;
