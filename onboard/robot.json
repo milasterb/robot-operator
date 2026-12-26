@@ -22,7 +22,7 @@
   "stagger": 3.0,
   "scan_offset_deg": 0,
   "robot_radius": 0.12,
-  "teleop": {"max_speed": 0.12, "max_turn": 0.35},
+  "teleop": {"max_speed": 0.3, "max_turn": 0.35},
   "base": [
     {
       "name": "bringup",
