@@ -7,4 +7,5 @@ openwakeword
 onnxruntime
 vosk
 pyusb            # for Seeed's xvf_host.py (direction, ring light)
+libusb-package   # xvf_host.py imports it
 python-dotenv

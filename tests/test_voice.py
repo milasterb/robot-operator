@@ -350,6 +350,29 @@ def test_the_respeaker_answers_are_parsed():
     assert parse_numbers("error") == []
 
 
+# What Seeed's xvf_host.py really prints (firmware 2.1.1): a debug line with the
+# raw USB payload, then the answer. The payload starts with a status byte 0.
+REAL_DOA = ("ReadCMD: cmdid: 146, resid: 20, payload: [0, 101, 0, 0, 0]\n"
+            "DOA_VALUE: [101, 0]\nDone!\n")
+REAL_VERSION = ("ReadCMD: cmdid: 128, resid: 48, payload: [0, 2, 1, 1]\n"
+                "VERSION: [2, 1, 1]\nDone!\n")
+
+
+def test_the_direction_is_read_from_the_answer_not_the_debug_line():
+    assert parse_numbers(REAL_DOA, "DOA_VALUE") == [101.0, 0.0]
+    assert parse_numbers(REAL_VERSION, "VERSION") == [2.0, 1.0, 1.0]
+    assert parse_numbers("ReadCMD: payload: [0, 1]\nError: no device", "DOA_VALUE") == []
+
+
+def test_xvf_doa_and_version_from_the_real_script_output(monkeypatch):
+    from onboard.voice import xvf as xvf_mod
+    x = xvf_mod.Xvf("xvf_host.py")
+    answers = {"DOA_VALUE": REAL_DOA, "VERSION": REAL_VERSION}
+    monkeypatch.setattr(x, "_run", lambda *args: answers.get(args[0]))
+    assert x.doa() == 101.0          # not 0: the status byte of the payload
+    assert x.version() == "2.1.1"
+
+
 # ---- the panel's PIN, and who may use the voice routes ----------------------
 
 @pytest.fixture

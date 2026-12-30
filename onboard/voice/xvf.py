@@ -5,7 +5,7 @@ their repository; needs `pip install pyusb` and libusb). We call it as a
 program rather than copying its USB protocol here, so a firmware update on
 their side does not silently break us:
 
-    python3 xvf_host.py DOA_VALUE              -> DOA_VALUE: [135]
+    python3 xvf_host.py DOA_VALUE              -> DOA_VALUE: [135, 1]
     python3 xvf_host.py LED_COLOR --values 0x0080FF
     python3 xvf_host.py LED_BRIGHTNESS --values 60
 
@@ -32,8 +32,25 @@ RING = {
 }
 
 
-def parse_numbers(output: str) -> list[float]:
-    match = _NUMBERS.search(output)
+def parse_numbers(output: str, command: str | None = None) -> list[float]:
+    """The numbers in the script's answer to `command`.
+
+    The script prints a debug line with the raw USB bytes before the answer:
+
+        ReadCMD: cmdid: 146, resid: 20, payload: [0, 101, 0, 0, 0]
+        DOA_VALUE: [101, 0]
+
+    The first bracket is the payload, starting with a status byte, so taking
+    it would read every direction as 0 degrees and let a "yes" from anywhere
+    in the room through. With `command`, only the line that starts with
+    "<command>:" counts."""
+    text = output
+    if command is not None:
+        lines = [ln for ln in output.splitlines() if ln.strip().startswith(f"{command}:")]
+        if not lines:
+            return []
+        text = lines[-1]
+    match = _NUMBERS.search(text)
     if not match:
         return []
     out = []
@@ -64,12 +81,12 @@ class Xvf:
     def doa(self) -> float | None:
         """Direction the voice is coming from, degrees 0..359, or None."""
         out = self._run("DOA_VALUE")
-        values = parse_numbers(out) if out else []
+        values = parse_numbers(out, "DOA_VALUE") if out else []
         return values[0] % 360.0 if values else None
 
     def version(self) -> str | None:
         out = self._run("VERSION")
-        values = parse_numbers(out) if out else []
+        values = parse_numbers(out, "VERSION") if out else []
         return ".".join(str(int(v)) for v in values) if values else None
 
     def ring(self, state: str) -> None:
