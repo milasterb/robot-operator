@@ -25,7 +25,7 @@ the repository root works too):
     VOICE_HOST        http://<notebook>:8080          (required)
     VOICE_KEY         shared secret, if the host has one
     VOICE_DEVICE      part of the sound card's name   (default: finds the reSpeaker)
-    VOICE_CHANNEL     input channel number            (default: 0, or 1 on 6-channel firmware)
+    VOICE_CHANNEL     input channel number            (default: 1, the ASR-processed signal)
     WAKE_MODEL        hey_jarvis, or a path to your own .onnx
     WAKE_THRESHOLD    0.5; higher = fewer false wakes, more missed ones
     VOSK_MODEL        folder of a Czech Vosk model, for the stop word

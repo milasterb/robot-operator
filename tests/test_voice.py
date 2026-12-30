@@ -403,3 +403,93 @@ def test_voice_from_the_network_needs_the_key(panel, monkeypatch):
     assert panel.post("/api/voice/stop").status_code == 401
     monkeypatch.setattr(hs, "VOICE_KEY", "s3cret")
     assert panel.post("/api/voice/stop", headers={"x-voice-key": "nope"}).status_code == 401
+
+
+# ---- the card: one client at a time, like an ALSA hw device ----------------
+
+class FakeCard:
+    """Stands in for sounddevice. Like an ALSA hw device it takes one client
+    at a time, and like PortAudio it opens the card when a stream is
+    created, not when it starts."""
+
+    class Busy(Exception):
+        pass
+
+    def __init__(self, channels: int = 2) -> None:
+        self.channels = channels
+        self.open = 0
+        self.opened = 0
+
+    def _take(self) -> None:
+        if self.open:
+            raise FakeCard.Busy("Device unavailable [PaErrorCode -9985]")
+        self.open += 1
+        self.opened += 1
+
+    def query_devices(self, device=None):
+        return {"name": "reSpeaker XVF3800 4-Mic Array", "max_input_channels": self.channels,
+                "max_output_channels": 2, "default_samplerate": 16000}
+
+    def check_input_settings(self, **kw) -> None:
+        pass
+
+    def InputStream(self, **kw):
+        card = self
+        card._take()
+
+        class Stream:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                card.open -= 1
+
+        return Stream()
+
+    def rec(self, frames, samplerate, channels, dtype, device):
+        import numpy as np
+        self._take()
+        self.open -= 1
+        return np.zeros((frames, channels), dtype=np.int16)
+
+    def wait(self) -> None:
+        pass
+
+
+@pytest.fixture
+def card(monkeypatch):
+    import sys
+    fake = FakeCard()
+    monkeypatch.setitem(sys.modules, "sounddevice", fake)
+    return fake
+
+
+def test_making_a_mic_does_not_hold_the_card(card):
+    from onboard.voice.audio import Mic
+    mic = Mic(1)
+    assert card.open == 0                  # nothing held yet
+    channels = mic.record(0.1)             # --test: this used to fail as busy
+    assert len(channels) == 2 and card.open == 0
+
+
+def test_listening_opens_the_card_once_and_lets_it_go(card):
+    from onboard.voice.audio import Mic
+    mic = Mic(1)
+    mic._queue.put(bytes(FRAME * 2 * 2))   # one frame of silence, 2 channels
+    frames = mic.frames()
+    next(frames)
+    assert card.open == 1 and card.opened == 1
+    frames.close()
+    assert card.open == 0
+
+
+@pytest.mark.parametrize("channels, expected", [(1, 0), (2, 1), (6, 1)])
+def test_the_default_channel_is_the_asr_one(channels, expected):
+    from onboard.voice.audio import default_channel
+    assert default_channel(channels) == expected
+
+
+def test_voice_channel_still_wins(card):
+    from onboard.voice.audio import Mic
+    assert Mic(1, channel=0).channel == 0
+    assert Mic(1).channel == 1

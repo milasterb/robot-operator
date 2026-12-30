@@ -56,6 +56,16 @@ def _rate_for(device: int, channels: int, kind: str) -> int:
         return int(sd.query_devices(device)["default_samplerate"])
 
 
+def default_channel(channels: int) -> int:
+    """The channel to listen to when VOICE_CHANNEL does not say.
+
+    Both USB firmwares put the signal processed for speech recognition (ASR)
+    on channel 1: the 2-channel one as 0 conference / 1 ASR, the 6-channel one
+    as 0 conference / 1 ASR / 2-5 raw microphones. A card with one channel
+    has only channel 0."""
+    return 1 if channels >= 2 else 0
+
+
 class Mic:
     """Yields 16 kHz mono frames of 80 ms from one channel of the card."""
 
@@ -65,16 +75,23 @@ class Mic:
         info = sd.query_devices(device)
         self.device = device
         self.channels = int(info["max_input_channels"])
-        # The 6-channel firmware puts the ASR-processed signal on channel 1.
-        self.channel = channel if channel is not None else (1 if self.channels >= 6 else 0)
+        self.channel = channel if channel is not None else default_channel(self.channels)
         self.rate = _rate_for(device, self.channels, "input")
         if self.rate % RATE:
             raise RuntimeError(f"the card runs at {self.rate} Hz, which is not a multiple "
                                f"of 16 kHz; set a 16 or 48 kHz firmware")
         self.factor = self.rate // RATE
         self._queue: queue.Queue[bytes] = queue.Queue(maxsize=200)
-        self._stream = sd.InputStream(
-            device=device, channels=self.channels, samplerate=self.rate, dtype="int16",
+        # No stream here. PortAudio opens the card when a stream is created,
+        # not when it starts, and an ALSA hw device takes one client at a
+        # time: a stream made here would hold the card, and record() (--test)
+        # would then fail with "Device unavailable".
+
+    def _open(self):
+        import sounddevice as sd
+
+        return sd.InputStream(
+            device=self.device, channels=self.channels, samplerate=self.rate, dtype="int16",
             blocksize=FRAME * self.factor, callback=self._callback,
         )
 
@@ -86,7 +103,7 @@ class Mic:
 
     def frames(self):
         pending = array("h")
-        with self._stream:
+        with self._open():
             while True:
                 block = array("h")
                 block.frombytes(self._queue.get())
